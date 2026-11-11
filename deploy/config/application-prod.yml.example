@@ -61,6 +61,10 @@ xjicloud:
     secret-key: minioadmin
     path-style-access: true
     presign-expiration-minutes: 1440
+  eci-manager:
+    base-url: http://127.0.0.1:8081
+    api-key: ""
+    training-image: ""
   redis:
     queue-key: xjicloud:jobs
   worker:

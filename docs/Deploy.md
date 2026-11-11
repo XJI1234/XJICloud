@@ -6,7 +6,7 @@
 
 **部署配置向导更新（2026-10-26）：** 首次配置使用YAML序列化和字段校验；交互升级逐项读取服务器原值、遮蔽密钥、提示新增项、备份保存，见[配置升级与校验](./BACKEND_DEPLOYMENT_CONFIG.md)。需Python3.8+和PyYAML。
 
-**推荐生产拓扑：** 前端、后端与对象存储分机部署；生产环境使用 **阿里云 OSS**，主 backend 经 ECI Manager 按训练任务创建 **CCI one-shot 容器**。训练镜像已上传并通过 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 配置，不部署常驻 Worker。
+**推荐生产拓扑：** 前端、后端与对象存储分机部署；生产环境使用 **阿里云 OSS**，主 backend 经 ECI Manager 按训练任务创建 **CCI one-shot 容器**。训练镜像已上传并通过生产 YAML 的 `xjicloud.eci-manager.training-image` 配置，不部署常驻 Worker。
 
 ---
 
@@ -230,9 +230,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202609
 
 ### 4.3 ECI 训练镜像配置
 
-训练使用已经上传的 3DGS 镜像，由 backend 配置 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 引用。部署仓库不创建、构建或推送训练镜像。独立 ECI 标准档任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)；产品训练仍经用户上传、Redis 和主 backend `TrainingDispatchScheduler` 派发。
+训练使用已经上传的 3DGS 镜像，由 backend 生产 YAML 配置 `xjicloud.eci-manager.training-image` 引用。部署仓库不创建、构建或推送训练镜像。独立 ECI 标准档任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)；产品训练仍经用户上传、Redis 和主 backend `TrainingDispatchScheduler` 派发。
 
-backend 同时配置可访问的 `XJICLOUD_ECI_MANAGER_BASE_URL` 和服务间 HTTP 鉴权值 `XJICLOUD_ECI_MANAGER_API_KEY`。此 API key 用于 `X-Api-Key`，不是阿里云 AccessKey，必须与 ECI Manager `ECI_API_KEY` 一致并存放在受保护的 Secret/env 文件中。阿里云 ECI/OSS AK/SK 继续由主 backend 云钥列表管理，选用后经现有 `/runtime-credentials` 接口推送给 ECI Manager；不要把 AK/SK 注入训练容器。
+backend 在生产 YAML 中同时配置可访问的 `xjicloud.eci-manager.base-url` 和服务间 HTTP 鉴权值 `xjicloud.eci-manager.api-key`。此 API key 用于 `X-Api-Key`，不是阿里云 AccessKey，必须与 ECI Manager `ECI_API_KEY` 一致并存放在受保护的生产 YAML 中；旧环境文件的手工迁移见 §5.6.1。阿里云 ECI/OSS AK/SK 继续由主 backend 云钥列表管理，选用后经现有 `/runtime-credentials` 接口推送给 ECI Manager；不要把 AK/SK 注入训练容器。
 
 ---
 
@@ -817,17 +817,49 @@ curl -i -X OPTIONS "http://114.55.113.49/api/v1/projects" \
 
 #### 5.6.1 配置已上传的训练镜像
 
-设置 backend 属性 `xjicloud.eci-manager.training-image`，或通过环境变量 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 引用已经上传且可由 ECI 拉取的 3DGS 镜像。配置示例中的地址是占位值：
+在 backend 生产配置 `/etc/xjicloud/application-prod.yml` 中填写实际值，引用已经上传且可由 ECI 拉取的 3DGS 镜像。主部署仅使用 YAML，systemd 不再加载旧 backend 环境文件；不要填写 `${...}` 环境变量占位符。下例镜像地址需替换，未启用训练时 `api-key`、`training-image` 可保留空字符串：
 
 ```yaml
 xjicloud:
   eci-manager:
-    base-url: ${XJICLOUD_ECI_MANAGER_BASE_URL:http://127.0.0.1:8081}
-    api-key: ${XJICLOUD_ECI_MANAGER_API_KEY:}
-    training-image: ${XJICLOUD_ECI_MANAGER_TRAINING_IMAGE:registry.example.com/your-project/3dgs:1.0.0}
+    base-url: http://127.0.0.1:8081
+    api-key: ""
+    training-image: registry.example.com/your-project/3dgs:1.0.0
 ```
 
-将 `XJICLOUD_ECI_MANAGER_BASE_URL` 指向 backend 可访问的 ECI Manager 根地址（不带 `/api/v1`）；`XJICLOUD_ECI_MANAGER_API_KEY` 必须与 ECI Manager 的 `ECI_API_KEY` 相同，并存放在 Secret 或受保护的 env 文件中。未配置 API key 或训练镜像时，任务会保持 `QUEUED` 并等待配置后重试。
+将 `base-url` 指向 backend 可访问的 ECI Manager 根地址（不带 `/api/v1`）；`api-key` 必须与 ECI Manager 的 `ECI_API_KEY` 相同，并存放在受保护的生产 YAML 中。未配置 API key 或训练镜像时，任务会保持 `QUEUED` 并等待配置后重试。
+
+旧 backend 环境文件需要手工迁移，向导不会读取其中的值：
+
+1. 在服务器 B 执行 `sudoedit /etc/xjicloud/application-prod.yml`，在现有 `xjicloud` 映射下补充上述 `eci-manager` 块，不要重复创建 `xjicloud` 键。预期看到三个 YAML 字段。
+2. 从旧环境文件逐项复制实际值：`XJICLOUD_ECI_MANAGER_BASE_URL` → `xjicloud.eci-manager.base-url`、`XJICLOUD_ECI_MANAGER_API_KEY` → `xjicloud.eci-manager.api-key`、`XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` → `xjicloud.eci-manager.training-image`。按 YAML 字符串语法填写，不复制 `export`、变量名或 `${...}`；预期 API key 与 ECI Manager 一致，镜像为已有可拉取地址。
+3. 继续将旧 `backend.env` 中其余所有业务配置（如数据库、Redis、JWT、短信等）迁入同一生产 YAML，确认没有遗漏；主部署不会再读取旧 env。以下命令均在仓库根目录执行；若 `deploy/config/deploy.conf` 设置了非默认 `CONFIG_DIR`，将本节所有 `/etc/xjicloud` 路径同步替换为该目录。
+4. 从刚编辑的已安装 YAML 导入并逐项审阅，生成仓库内待发布的 YAML：
+
+   ```bash
+   sudo python3 deploy/backend_config.py configure --source /etc/xjicloud/application-prod.yml --output deploy/config/application-prod.yml
+   sudo python3 deploy/backend_config.py validate --source deploy/config/application-prod.yml
+   ```
+
+   预期已有值被保留、API key 被遮罩，最后显示“生产YAML格式、类型与字段约束校验通过”。生成文件为待发布的仓库 YAML，向导不会替换已安装配置；最初 `sudoedit` 编辑的文件保留原权限。此处不使用 `deploy-backend.sh configure`，因为它不会从已安装配置导入。
+5. 确认旧 env 的全部业务值已迁移且上述校验通过后，再将旧文件改名为受保护的备份：
+
+   ```bash
+   sudo chmod 600 /etc/xjicloud/backend.env
+   sudo mv -n /etc/xjicloud/backend.env /etc/xjicloud/backend.env.pre-yaml.bak
+   sudo test ! -e /etc/xjicloud/backend.env
+   ```
+
+   预期最后一条命令退出码为 `0`，旧文件已移至备份路径；若备份名已存在，先选择未使用的备份名再改名，不覆盖原备份。主部署会拒绝仍存在的非空 `backend.env`。
+6. 在计划发布时，显式安装已校验的仓库 YAML：
+
+   ```bash
+   sudo ./deploy/deploy-backend.sh upgrade --non-interactive --update-config
+   ```
+
+   预期部署脚本备份旧配置，并通过 `install -m 0640 -o root -g "$SERVICE_USER"` 安装新 YAML，使服务用户可读；发布前不会用向导生成的文件替换已安装配置。
+
+本地开发启动仍按原流程加载 `deploy/config/backend.env.local`，本次生产 YAML 迁移不改变该流程。
 
 ECI Manager 使用 `storage.mode=keys` 为输入 GET 和输出 PUT 签发 OSS URL。真云配置 `ECI_OSS_PRESIGN_EXPIRATION_MINUTES` 必须至少为 `1440` 分钟，以覆盖最长 `21600` 秒运行时间及余量；使用与 OSS 同地域的内网 endpoint。不要将 OSS AK/SK 注入训练容器。
 
@@ -850,7 +882,7 @@ backend 提交的命令为 `/opt/3dgs/docker/entrypoint.sh` + `shell` + base64 b
 | CORS          | 服务器 B `application-prod.yml` | 含 `https://cloud.example.com`                |
 | OSS CORS      | MinIO / 阿里云 Bucket           | 允许前端域名 PUT/GET                               |
 | OSS endpoint  | 服务器 B                        | 预生产：`http://C:9000`；生产：阿里云 OSS HTTPS         |
-| ECI 训练镜像 | backend | `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 指向已上传 3DGS 镜像 |
+| ECI 训练镜像 | backend 生产 YAML | `xjicloud.eci-manager.training-image` 指向已上传 3DGS 镜像 |
 | ECI OSS presign | ECI Manager | `ECI_OSS_PRESIGN_EXPIRATION_MINUTES >= 1440` |
 | SSE           | 服务器 A Nginx                  | `proxy_buffering off`                        |
 | 浏览器直传         | 用户 → OSS                     | 开发者工具 Network 中 PUT 指向 C 或 `*.aliyuncs.com`  |
@@ -955,7 +987,7 @@ sudo systemctl restart xjicloud-backend
 | CORS 错误（调 `/api/` 失败）      | B 未配置前端 Origin                                  | 修改 `xjicloud.cors.allowed-origins`（见 [§5.5.3](#553-步骤-2在后端-b-配置-api-cors与-oss-bucket-cors-无关)） |
 | OSS PUT 失败 / 前端「网络错误」      | **预生产 MinIO：** 全局 CORS 填错；防火墙只放了 A/B、未放用户 PC 网段 | 见 [§5.1.5](#515-cors社区版-minio仅全局-cors)                                                         |
 | OSS PUT 失败 / 浏览器 CORS（阿里云） | **生产 OSS：** Bucket 未配置跨域；Origin 与地址栏不一致         | 见 [§5.5.1](#551-为什么-oss-测试成功但前端上传仍报-cors--网络错误)～[§5.5.4](#554-步骤-3验证在用户-pc或浏览器所在机器上执行)         |
-| ECI 任务未启动 | backend 未配置已有训练镜像，或 ECI Manager 无法创建实例 | 核对 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE`、ECI Manager 日志与云侧实例状态 |
+| ECI 任务未启动 | backend 未配置已有训练镜像，或 ECI Manager 无法创建实例 | 核对生产 YAML 的 `xjicloud.eci-manager.training-image`、ECI Manager 日志与云侧实例状态 |
 | CCI 无法下载/上传对象 | presigned URL 网络不可达或过期 | 检查 CCI 到 OSS 的 HTTPS 出站和 ECI 任务日志 |
 | SSE 无进度                    | Nginx 缓冲                                        | A 上 `proxy_buffering off`                                                                      |
 | 生产 OSS 失败（管理端测试）           | RAM 权限 / endpoint 地域 / 密钥错误                     | 管理面板测试连接；核对 `path-style-access: false`；密钥须完整明文保存                                               |
