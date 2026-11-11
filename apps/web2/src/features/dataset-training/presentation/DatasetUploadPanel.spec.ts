@@ -63,7 +63,7 @@ async function startUpload() {
     (_jobId: string, _listener: (event: JobProgressEvent) => void, _onDisconnect?: () => void) => () => undefined,
   )
   const jobWatch = createJobWatchHub({ jobs, events: { subscribe } })
-  const container = { jobs, objectStorage, jobWatch } as unknown as Web2Container
+  const container = { jobs, objectStorage, jobWatch, workspace: { getActiveProjectId: () => projectId.value, subscribe: () => () => undefined } } as unknown as Web2Container
   const root = document.createElement('div')
   const app = createApp(defineComponent(() => () =>
     h(DatasetUploadPanel, { projectId: projectId.value }),

@@ -1,10 +1,12 @@
+import type { DomainError } from '@/shared/domain-error'
 import type { JobEventPort } from '../domain/repositories/job-event.port'
 import type { TrainingJobRepository } from '../domain/repositories/training-job.repository'
 import type { JobProgressEvent, TrainingJob } from '../domain/entities/training-job.entity'
 import { applyJobProgress, isTerminalJob, mergeJobByUpdatedAt, shouldWatchJob, upsertJob } from '../domain/services/job-policy.service'
 
 const REST_REFRESH_INTERVAL_MS = 30_000
-const SSE_RECONNECT_DELAY_MS = 5_000
+const SSE_RECONNECT_BASE_DELAY_MS = 1_000
+const SSE_RECONNECT_MAX_ATTEMPTS = 3
 
 type JobWatch = {
   unsubscribe: () => void
@@ -14,9 +16,11 @@ type JobWatch = {
   connected: boolean
   refreshing: boolean
   terminalDetailsPending: boolean
+  attempts: number
 }
 
 export type JobWatchHub = {
+  connectionFailed: (jobId: string) => boolean
   jobs: () => TrainingJob[]
   generation: () => number
   replaceAll: (jobs: TrainingJob[]) => void
@@ -35,6 +39,7 @@ export function createJobWatchHub(deps: {
   let items: TrainingJob[] = []
   let generation = 0
   const watches = new Map<string, JobWatch>()
+  const failures = new Set<string>()
   const listeners = new Set<() => void>()
 
   function emit() {
@@ -64,6 +69,22 @@ export function createJobWatchHub(deps: {
     watches.delete(jobId)
     clearInterval(watch.pollTimer)
     disconnect(watch)
+    failures.delete(jobId)
+  }
+
+  function applySnapshot(job: TrainingJob) {
+    const current = items.find((item) => item.id === job.id)
+    const merged = mergeJobByUpdatedAt(current, job)
+    if (merged !== job) {
+      return
+    }
+    items = upsertJob(items, job)
+    const watch = watches.get(job.id)
+    if (watch) {
+      watch.terminalDetailsPending = false
+      reconcileWatch(job.id)
+    }
+    emit()
   }
 
   function connect(jobId: string, watch: JobWatch) {
@@ -72,28 +93,52 @@ export function createJobWatchHub(deps: {
     }
     const connectionId = ++watch.connectionId
     watch.connected = true
-    const disconnected = () => {
+    const closed = (error?: DomainError) => {
       if (watches.get(jobId) !== watch || watch.connectionId !== connectionId || watch.reconnectTimer !== null) {
         return
       }
       watch.unsubscribe = () => undefined
       watch.connected = false
+      failures.add(jobId)
+      emit()
+      if (error?.code === 'AUTH_UNAUTHORIZED' || watch.attempts >= SSE_RECONNECT_MAX_ATTEMPTS) {
+        watches.delete(jobId)
+        clearInterval(watch.pollTimer)
+        return
+      }
+      const delay = SSE_RECONNECT_BASE_DELAY_MS * 2 ** watch.attempts
+      watch.attempts += 1
       watch.reconnectTimer = setTimeout(() => {
         watch.reconnectTimer = null
-        const current = items.find((item) => item.id === jobId)
-        if (watches.get(jobId) === watch && current && shouldWatchJob(current)) {
-          connect(jobId, watch)
+        if (watches.get(jobId) !== watch) {
+          return
         }
-      }, SSE_RECONNECT_DELAY_MS)
+        void deps.jobs.getById(jobId).then(([error, snapshot]) => {
+          if (watches.get(jobId) !== watch) {
+            return
+          }
+          if (!error && snapshot) {
+            failures.delete(jobId)
+            applySnapshot(snapshot)
+            if (isTerminalJob(snapshot.status)) {
+              stop(jobId)
+              emit()
+              return
+            }
+          }
+          connect(jobId, watch)
+        })
+      }, delay)
     }
     const unsubscribe = deps.events.subscribe(
       jobId,
       (event) => {
         if (watches.get(jobId) === watch && watch.connectionId === connectionId) {
+          failures.delete(jobId)
           applyEvent(event)
         }
       },
-      disconnected,
+      closed,
     )
     if (watches.get(jobId) === watch && watch.connectionId === connectionId) {
       watch.unsubscribe = unsubscribe
@@ -193,6 +238,7 @@ export function createJobWatchHub(deps: {
     if (watches.has(jobId) || !job || !shouldWatchJob(job)) {
       return
     }
+    failures.delete(jobId)
     const watchGeneration = generation
     const watchState: JobWatch = {
       unsubscribe: () => undefined,
@@ -202,12 +248,14 @@ export function createJobWatchHub(deps: {
       connected: false,
       refreshing: false,
       terminalDetailsPending: false,
+      attempts: 0,
     }
     watches.set(jobId, watchState)
     connect(jobId, watchState)
   }
 
   return {
+    connectionFailed: (jobId) => failures.has(jobId),
     jobs: () => items,
     generation: () => generation,
     replaceAll(next) {
@@ -231,20 +279,7 @@ export function createJobWatchHub(deps: {
       }
       emit()
     },
-    upsert(job) {
-      const current = items.find((item) => item.id === job.id)
-      const merged = mergeJobByUpdatedAt(current, job)
-      if (merged !== job) {
-        return
-      }
-      items = upsertJob(items, job)
-      const watch = watches.get(job.id)
-      if (watch) {
-        watch.terminalDetailsPending = false
-        reconcileWatch(job.id)
-      }
-      emit()
-    },
+    upsert: applySnapshot,
     watch,
     stop,
     subscribe(listener) {
@@ -258,6 +293,7 @@ export function createJobWatchHub(deps: {
       for (const jobId of watches.keys()) {
         stop(jobId)
       }
+      failures.clear()
       items = []
       emit()
     },

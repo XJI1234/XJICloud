@@ -16,6 +16,7 @@ const { t } = useI18n()
 const { formatDateTime } = useFormatDateTime()
 
 const jobs = ref<TrainingJob[]>([])
+const disconnected = ref<string[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const actionError = ref('')
@@ -96,6 +97,7 @@ function computeStatusLabel(job: TrainingJob) {
 
 const stopWatch = training.watchHub.subscribe(() => {
   jobs.value = training.watchHub.jobs()
+  disconnected.value = jobs.value.filter(job => training.watchHub.connectionFailed(job.id)).map(job => job.id)
 })
 
 watch(
@@ -189,6 +191,10 @@ async function mutate(job: TrainingJob) {
         </div>
         <p v-if="job.stage || job.message" class="training-job-message">
           {{ job.stage }}<span v-if="job.message"> · {{ job.message }}</span>
+        </p>
+        <p v-if="disconnected.includes(job.id)" class="upload-error">
+          {{ t('training.connectionLost') }}
+          <AppButton compact @click="training.watchHub.stop(job.id); training.watchHub.watch(job.id)">{{ t('common.refresh') }}</AppButton>
         </p>
         <p v-if="job.errorMessage" class="upload-error">{{ job.errorMessage }}</p>
         <div v-if="job.downloadUrl" class="training-job-actions">

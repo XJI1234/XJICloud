@@ -3,6 +3,17 @@ import { ApiError } from '@xjicloud/shared'
 import { createHttpClient, mapHttpError } from './http-client'
 
 describe('http client', () => {
+  it('does not invalidate a new session when an old 401 arrives', async () => {
+    let token = 'old', notified = 0
+    let finish!: (value: Response) => void
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    const http = createHttpClient({ fetchImpl: () => pending, tokenProvider: { getToken: () => token }, unauthorized: { notifyUnauthorized: () => { notified++ } } })
+    const response = http.request('/secure')
+    token = 'new'
+    finish(new Response(JSON.stringify({ success: false }), { status: 401 }))
+    await expect(response).rejects.toBeInstanceOf(ApiError)
+    expect(notified).toBe(0)
+  })
   it('attaches bearer token and unwraps ApiResponse', async () => {
     const fetchImpl: typeof fetch = async (input, init) => {
       const headers = new Headers(init?.headers)
@@ -44,6 +55,37 @@ describe('http client', () => {
         ),
       ).code,
     ).toBe('UNKNOWN')
+  })
+
+  it('cancels a download while preserving its bearer authorization', async () => {
+    const controller = new AbortController()
+    let authorization = ''
+    let requestSignal: AbortSignal | null | undefined
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      authorization = new Headers(init?.headers).get('Authorization') ?? ''
+      requestSignal = init?.signal
+      return new Response(new ReadableStream({
+        start(stream) { stream.enqueue(new Uint8Array([1, 2])); stream.enqueue(new Uint8Array([3, 4])); stream.close() },
+      }))
+    }
+    const http = createHttpClient({ fetchImpl, tokenProvider: { getToken: () => 'abc' }, unauthorized: { notifyUnauthorized: () => undefined } })
+    await expect(http.downloadBytes('/download', () => controller.abort(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(authorization).toBe('Bearer abc')
+    expect(requestSignal).toBe(controller.signal)
+  })
+
+  it('does not start a request when its download signal was already aborted', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    let calls = 0
+    const http = createHttpClient({ fetchImpl: async () => { calls++; return new Response('bytes') }, tokenProvider: { getToken: () => null }, unauthorized: { notifyUnauthorized: () => undefined } })
+    await expect(http.downloadBytes('/download', undefined, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls).toBe(0)
+  })
+
+  it('still downloads bytes for old callers without a signal', async () => {
+    const http = createHttpClient({ fetchImpl: async () => new Response(new Uint8Array([1, 2, 3])), tokenProvider: { getToken: () => null }, unauthorized: { notifyUnauthorized: () => undefined } })
+    expect(new Uint8Array(await http.downloadBytes('/download'))).toEqual(new Uint8Array([1, 2, 3]))
   })
 
   it('maps empty or invalid JSON to a network error without leaking parse text', async () => {

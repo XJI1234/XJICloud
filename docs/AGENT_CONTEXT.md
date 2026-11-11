@@ -3,7 +3,7 @@
 > 供 Cursor / 其他 AI Agent 快速理解本仓库的结构、已实现功能、扩展点与约束。  
 > 用户面向文档见 [../README.md](../README.md)；部署见 [Deploy.md](Deploy.md)。
 
-**最后更新：** 2026-09-02（**当前用户前端是 `apps/web2`**；`apps/web` 已弃用。见 [WEB2_FRONTEND.md](./WEB2_FRONTEND.md)）
+**最后更新：** 2026-10-09（**当前用户前端是 `apps/web2`**；查看器使用 Native3DGS WebGPU；`apps/web` 已弃用。见 [WEB2_FRONTEND.md](./WEB2_FRONTEND.md)）
 
 **Agent 硬门槛（先读再改）：** [TEAM_ENGINEERING.md](./TEAM_ENGINEERING.md) — 编程规则、强制功能验证、强制 Code Review。根目录 [AGENTS.md](../AGENTS.md) 是入口。未验证、未审查的生成代码视为未完成。
 
@@ -14,12 +14,12 @@
 **XJICloud** 是一套 **3D Gaussian Splatting（3DGS）建模解决方案云平台**：
 
 - 用户通过 Web 上传图片数据集 → 触发 GPU 算力容器训练（当前为 **mock 算法**）→ 下载产出模型（PLY）
-- 用户上传 / 管理 **PLY/SPZ** 模型，用 **Spark 2.0** 查看标注，用 **SuperSplat** iframe 做高级编辑
+- 用户上传 / 管理 **PLY/SPZ** 模型，用 **Native3DGS WebGPU SDK** 只读查看，用 **SuperSplat** iframe 做高级编辑
 - 管理员通过独立 **Vue Admin 面板** 配置 OSS、监控 Worker 与训练任务
 
 技术栈：**Vue 3.5 + Vite + pnpm workspace**（当前用户端为 `apps/web2`，前端 DDD，无 Pinia 作为业务源）；**Spring Boot 3.3 + Java 17**（后端）、**Redis**（任务队列）、**S3 兼容 OSS**（MinIO / 阿里云 OSS）、**Python GPU Worker 容器**（Alibaba Cloud Linux 3）、**Rust/WASM**（浏览器端 Spark）。
 
-**桌面端（Electron/Tauri）已移除**，仅保留 Web。
+**桌面端（Electron/Tauri）已移除**。移动客户端位于 `apps/android`：Flutter Android 宿主与 Native3DGS 0.2.2 本地桥，Identity、Project、Model-asset、Dataset-training、Viewer 五个 BC 已落地。四 Tab 和中央上传提供账号、工程 CRUD/最近、PLY/SPZ 分片及私有租约缓存、图片 OSS 前台上传/任务观察、本机及云模型查看；普通入口为真实产品，`main_probe.dart` 仅开发。2026-10-20 已在 Android 16 / Adreno 750 / 4KB 页真机验证分阶段路径，详细结果和未覆盖项见其 `docs/verification/`。部署 Worker 未观察完成，不能宣称完整训练/产物 E2E；固定 decoder 不支持 16KB 页，原生白画布因无背景 API 与暗画布设计存在明确偏差。维护前读该目录 `AGENTS.md`、`docs/` 与 `plans/`，不得把 mock 或构建成功当作设备验收。
 
 ---
 
@@ -27,6 +27,7 @@
 
 ```
 XJICloud/
+├── apps/android/             # Flutter Android 客户端，五个 BC / Native3DGS 原生查看
 ├── apps/web2/                # 当前用户前端 @xjicloud/web2（:5176，DDD）
 ├── apps/web/                 # 已弃用：旧用户前端 @xjicloud/web（:5174）
 ├── apps/admin/               # 管理前端 @xjicloud/admin（:5175，base /admin/）
@@ -121,6 +122,14 @@ flowchart TB
 Worker 注册额外需要请求头：`X-Worker-Secret`，与 `xjicloud.worker.shared-secret` 一致。
 
 用户 JWT 有效期 **7 天**。过期后前端清会话并回到登录页。最近项目按账号存在浏览器本地，登出不清空。
+
+### 3.1 手机号注册（2026-10-21）
+
+web2 新注册改为「大陆手机号 → 图形验证码 → 阿里云短信验证码 → 设置密码 → 自动登录 → 完善昵称/邮箱/单位」。旧用户名/密码登录保留，不自动把旧用户名认定为已验证手机号。2026-10-26 auth/sms仅集成阿里云号码认证PNVS官方Java SDK：SendSmsVerifyCode以##code##请求阿里云生成6位码，CheckSmsVerifyCode必须返回Model.VerifyResult=PASS；发送/校验方案一致。Redis只保留手机号哈希、challenge、限流、5次尝试和核验互斥/单次消费状态，本地随机码/HMAC及普通SendSms接法已删除。默认短信关闭，生产统一配置在application-prod.yml的xjicloud.sms，向导支持填写；不再使用backend.env或SMS_CODE_SECRET。RAM需SendSmsVerifyCode和CheckSmsVerifyCode权限，详见PHONE_REGISTRATION_DEPLOYMENT.md。
+
+新增 POST /api/v1/auth/registration-sms；POST /api/v1/auth/register 改为 phone/password/smsChallengeId/smsCode，不能使用旧用户名表单绕过。会话新增 profileRequired；GET/PUT /api/v1/account 仅 ROLE_USER 访问本人资料。新增手机号账号未完成资料前，JwtAuthenticationFilter 拒绝业务 API，旧账号不受影响。
+
+users 增加可空唯一 phone、email、organization、profile_completed_at。生产 validate 模式须先执行 deploy/migrations/20261021_phone_registration.sql。验证码5分钟、5次错误、单次消费；手机号/IP/全局原子限流。密钥、签名、模板与真实短信验收见 [PHONE_REGISTRATION.md](./PHONE_REGISTRATION.md)，不可向前端注入或入库。
 
 ---
 
@@ -297,15 +306,17 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202610
 
 ## 7. 当前用户前端（`apps/web2/`）
 
-**这是唯一的用户产品面。** 完整架构知识库：[WEB2_FRONTEND.md](./WEB2_FRONTEND.md)。包说明：[apps/web2/README.md](../apps/web2/README.md)。Agent 硬规则：[apps/web2/AGENTS.md](../apps/web2/AGENTS.md)。
+**这是当前 Web 用户产品面。** Android 客户端另见 `apps/android`；Web 完整架构知识库：[WEB2_FRONTEND.md](./WEB2_FRONTEND.md)。包说明：[apps/web2/README.md](../apps/web2/README.md)。Agent 硬规则：[apps/web2/AGENTS.md](../apps/web2/AGENTS.md)。
 
 - 包名 `@xjicloud/web2`，端口 **5176**，`/api` 代理到 8080
 - 在旧版 `apps/web` 的产品能力之上，用前端 DDD 重构：`features/{bc}/{domain,application,infrastructure,presentation}` + `app/create-container.ts` 组合根
 - BC：identity、project、dataset-training、model-asset、viewer、editor
 - **UI 主题：** 浅色产品壳（`--surface #f5f6f8`，强调色 `--accent #3d6b8a`，`system-ui`）+ 暗色 3D 画布。不是旧版 Twilight Amber 暗色壳。
-- `/app/layer` 为原生 Spark 查看；`/app/supersplat` 允许无云端模型进入并打开本地文件；`/app/settings` 管理 OPFS 模型缓存
+- `/app/layer` 为 Native3DGS WebGPU 只读查看；独立 Vue demo 位于 `apps/web2/demo/native3dgs`（`:5186`），与云页复用同一组件。固定 SDK `0.2.2-preview.4` 要求 Node 24.14+，支持有界 SPZ v4 解码，资产按 manifest 校验后部署；`/app/supersplat` 允许无云端模型进入并打开本地文件；`/app/settings` 管理 OPFS 模型缓存
 - `GET /models/{id}/download` 的字节由 web2 `model-asset` 仓储经 OPFS 按 modelId + 修订（`updatedAt`+`sizeBytes`）缓存，查看器与高级编辑共用；覆盖导出/恢复会使该模型缓存失效
 - 测试：`pnpm test:web2`；构建：`pnpm build` / `pnpm build:web2`；开发：`pnpm dev`（指向 web2）
+- 查看器只负责本机/工程模型浏览、取消/关闭、固定/自由、适配/重置/Y 翻转、缩放/PNG 截图；不提供上传/删除/编辑。云模型仍由已有鉴权仓储下载为 File 并缓存，下载支持可选 AbortSignal。不使用 SDK 裸 URL 绕过用户 JWT；PLY/SPZ 不迁 OSS。
+- SDK 需要 HTTPS/localhost 与 WebGPU；整套 Worker/mjs/wasm/threaded/manifest/licenses 同版本部署。云壳不新增 COOP/COEP，auto 可回退单线程；旧默认视角因缺坐标元数据采用自动取景并提示，不覆盖配置。完整说明见 web2 README。
 
 ## 7.1 已弃用：旧用户前端（`apps/web/`）
 

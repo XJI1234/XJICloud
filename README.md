@@ -1,6 +1,6 @@
 # XJICloud
 
-3D Gaussian Splatting（3DGS）建模云平台：上传图片数据集触发 GPU 训练、管理 PLY/SPZ 模型，浏览器内用 Spark 查看、SuperSplat（iframe）高级编辑。
+3D Gaussian Splatting（3DGS）建模云平台：上传图片数据集触发 GPU 训练、管理 PLY/SPZ 模型，浏览器内用 Native3DGS WebGPU 只读查看、SuperSplat（iframe）高级编辑。
 
 > 本仓库为 **pnpm monorepo**：根目录仅做编排，业务代码在 `apps/`、`services/`、`packages/`。
 
@@ -15,6 +15,7 @@ XJICloud/
 ├── apps/
 │   ├── web2/                # 当前用户前端 @xjicloud/web2（:5176，DDD）
 │   ├── web/                 # 已弃用：旧用户前端 @xjicloud/web（:5174）
+│   ├── android/             # Flutter Android 客户端，Native3DGS 原生查看
 │   └── admin/               # 管理面板 @xjicloud/admin（:5175，base /admin/）
 ├── packages/
 │   ├── spark/               # Spark 2.0 渲染库 @xjicloud/spark
@@ -36,6 +37,7 @@ XJICloud/
 |------|------|----------|
 | 用户前端（当前） | `apps/web2`, `packages/spark`, `rust` | `pnpm dev` / `pnpm test:web2` |
 | 用户前端（已弃用） | `apps/web` | `pnpm dev:web-legacy` |
+| Android 客户端 | `apps/android` | 见 [移动端说明](apps/android/README.md) |
 | 管理前端 | `apps/admin` | `pnpm --filter @xjicloud/admin dev` |
 | 后端 | `services/backend` | `cd services/backend && mvn spring-boot:run` |
 | ECI 训练镜像 | 已上传的 3DGS 镜像 | backend 使用 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 配置 |
@@ -48,7 +50,7 @@ XJICloud/
 
 ### 环境要求
 
-- **Node.js** ≥ 18、**pnpm** 9（`corepack enable`）
+- **Node.js** ≥ 24.14、**pnpm** 9（Native3DGS Web SDK 的工具链要求）
 - **Java** 17+、**Maven** 3.9+
 - **Docker**（本地 Redis、MinIO 和 backend Compose）
 
@@ -121,7 +123,7 @@ cd services/backend && mvn -DskipTests package
 
 | 端 | 能力 |
 |----|------|
-| 用户端（web2） | 工程管理、图片数据集 OSS 直传训练、PLY/SPZ 上传、Spark 查看、SuperSplat iframe 编辑 |
+| 用户端（web2） | 工程管理、图片数据集 OSS 直传训练、PLY/SPZ 上传、Native3DGS WebGPU 查看、SuperSplat iframe 编辑 |
 | 管理端 | OSS 配置、Worker / 任务监控、仪表盘 |
 | 训练 | 用户上传写入 Redis，由主 backend `TrainingDispatchScheduler` 派发到 ECI Manager；训练镜像通过 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 引用已上传的 3DGS 镜像 |
 

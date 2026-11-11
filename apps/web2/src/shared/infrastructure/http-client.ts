@@ -7,12 +7,12 @@ export type TokenProvider = {
 }
 
 export type UnauthorizedHandler = {
-  notifyUnauthorized(): void
+  notifyUnauthorized(token?: string | null): void
 }
 
 export type HttpClient = {
   request<T>(path: string, options?: RequestInit, responseType?: 'json' | 'blob'): Promise<T>
-  downloadBytes(path: string, onProgress?: (loaded: number, total: number) => void): Promise<ArrayBuffer>
+  downloadBytes(path: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<ArrayBuffer>
   uploadBytes<T>(
     path: string,
     body: Blob | FormData,
@@ -47,8 +47,8 @@ export function createHttpClient(options: {
 
     const response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers })
 
-    if (shouldLogoutOnStatus(response.status, token)) {
-      options.unauthorized.notifyUnauthorized()
+    if (shouldLogoutOnStatus(response.status, token) && token === options.tokenProvider.getToken()) {
+      options.unauthorized.notifyUnauthorized(token)
     }
 
     if (responseType === 'blob') {
@@ -72,16 +72,17 @@ export function createHttpClient(options: {
     return payload.data
   }
 
-  async function downloadBytes(path: string, onProgress?: (loaded: number, total: number) => void) {
+  async function downloadBytes(path: string, onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     const headers: HeadersInit = {}
     const token = options.tokenProvider.getToken()
     if (token) {
       headers.Authorization = `Bearer ${token}`
     }
 
-    const response = await fetchImpl(`${baseUrl}${path}`, { headers, cache: 'no-store' })
-    if (shouldLogoutOnStatus(response.status, token)) {
-      options.unauthorized.notifyUnauthorized()
+    const response = await fetchImpl(`${baseUrl}${path}`, { headers, cache: 'no-store', signal })
+    if (shouldLogoutOnStatus(response.status, token) && token === options.tokenProvider.getToken()) {
+      options.unauthorized.notifyUnauthorized(token)
     }
     if (!response.ok) {
       const message = await response.text()
@@ -91,23 +92,29 @@ export function createHttpClient(options: {
     const total = Number(response.headers.get('Content-Length') ?? 0)
     if (!response.body) {
       const buffer = await response.arrayBuffer()
+      signal?.throwIfAborted()
       onProgress?.(buffer.byteLength, total || buffer.byteLength)
+      signal?.throwIfAborted()
       return buffer
     }
 
     const reader = response.body.getReader()
     const chunks: Uint8Array[] = []
     let loaded = 0
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) {
-        break
+    try {
+      while (true) {
+        signal?.throwIfAborted()
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value) {
+          chunks.push(value)
+          loaded += value.length
+          onProgress?.(loaded, total || loaded)
+        }
       }
-      if (value) {
-        chunks.push(value)
-        loaded += value.length
-        onProgress?.(loaded, total || loaded)
-      }
+      signal?.throwIfAborted()
+    } finally {
+      reader.releaseLock()
     }
 
     const merged = new Uint8Array(loaded)
@@ -146,15 +153,15 @@ export function createHttpClient(options: {
       }
       if (signal) {
         if (signal.aborted) {
-          reject(new DomainError('NETWORK'))
+          reject(new DomainError('OPERATION_CANCELLED'))
           return
         }
         signal.addEventListener('abort', onAbort, { once: true })
       }
       xhr.onload = () => {
         signal?.removeEventListener('abort', onAbort)
-        if (shouldLogoutOnStatus(xhr.status, token)) {
-          options.unauthorized.notifyUnauthorized()
+        if (shouldLogoutOnStatus(xhr.status, token) && token === options.tokenProvider.getToken()) {
+          options.unauthorized.notifyUnauthorized(token)
         }
         try {
           const payload = (xhr.responseText
@@ -175,7 +182,7 @@ export function createHttpClient(options: {
       }
       xhr.onabort = () => {
         signal?.removeEventListener('abort', onAbort)
-        reject(new DomainError('NETWORK'))
+        reject(new DomainError('OPERATION_CANCELLED'))
       }
       xhr.send(body)
     })

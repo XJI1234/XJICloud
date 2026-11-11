@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useProjectWorkspace } from '@/features/project/presentation/composables/useProjectWorkspace'
 import AppButton from '@/presentation/components/AppButton.vue'
 import WaitOverlay from '@/presentation/components/WaitOverlay.vue'
 import { useWaitSession } from '@/presentation/composables/useWaitSession'
@@ -16,6 +17,11 @@ const props = defineProps<{
   projectId: string
 }>()
 
+const workspace = useProjectWorkspace()
+const stopWorkspace = workspace.subscribe(() => {
+  if (workspace.activeProjectId() !== props.projectId) { cancelUpload() }
+})
+onBeforeUnmount(stopWorkspace)
 const training = useDatasetTraining()
 const { t } = useI18n()
 const { formatDateTime } = useFormatDateTime()
@@ -24,28 +30,23 @@ const folderInputRef = ref<HTMLInputElement | null>(null)
 const datasetName = ref('')
 const archive = ref<DatasetArchive | null>(null)
 const pending = ref(false)
+let uploadOwner: AbortController | null = null
+function cancelUpload() {
+  uploadOwner?.abort()
+  uploadOwner = null
+  pending.value = false
+  wait.hide()
+}
+onBeforeUnmount(cancelUpload)
+watch(() => props.projectId, cancelUpload)
 const uploadProgress = ref(0)
 const { speedLabel, noteLoaded, resetSpeed } = useTransferSpeed()
 const wait = useWaitSession()
 const { waitView } = wait
 const statusMessage = ref('')
 const errorMessage = ref('')
-let uploadGeneration = 0
 
 const totalUploadBytes = computed(() => (archive.value ? totalArchiveBytes(archive.value) : 0))
-
-watch(() => props.projectId, () => {
-  uploadGeneration += 1
-  pending.value = false
-  uploadProgress.value = 0
-  statusMessage.value = ''
-  errorMessage.value = ''
-  wait.hide()
-})
-
-onBeforeUnmount(() => {
-  uploadGeneration += 1
-})
 
 function defaultDatasetName() {
   return t('dataset.defaultName', { time: formatDateTime(new Date()) })
@@ -73,12 +74,13 @@ function handleFolderSelect(event: Event) {
 }
 
 async function uploadArchive() {
+  if (pending.value) return
   if (!archive.value) {
     errorMessage.value = t('dataset.selectFolderFirst')
     return
   }
-  const requestGeneration = ++uploadGeneration
-  const requestProjectId = props.projectId
+  const owner = new AbortController()
+  uploadOwner = owner
   const hubGeneration = training.watchHub.generation()
   pending.value = true
   uploadProgress.value = 0
@@ -86,48 +88,43 @@ async function uploadArchive() {
   errorMessage.value = ''
   statusMessage.value = t('dataset.requestingUrls')
   wait.showBusy(t('wait.uploading'), true)
-  const [error, job] = await training.submit({
-    projectId: requestProjectId,
-    name: datasetName.value.trim() || defaultDatasetName(),
-    archive: archive.value,
-    onProgress: (progress: { percent: number; loaded: number }) => {
-      if (
-        requestGeneration !== uploadGeneration
-        || requestProjectId !== props.projectId
-        || hubGeneration !== training.watchHub.generation()
-      ) {
-        return
-      }
-      uploadProgress.value = progress.percent
-      noteLoaded(progress.loaded)
-      statusMessage.value = t('dataset.uploadingOss')
-      wait.showProgress(t('wait.uploading'), progress.percent, speedLabel.value, true)
-    },
-  })
-  if (requestGeneration !== uploadGeneration || requestProjectId !== props.projectId) {
-    return
+  try {
+    const [error, job] = await training.submit({
+      signal: owner.signal,
+      projectId: props.projectId,
+      name: datasetName.value.trim() || defaultDatasetName(),
+      archive: archive.value,
+      onProgress: (progress: { percent: number; loaded: number }) => {
+        if (owner.signal.aborted || uploadOwner !== owner || hubGeneration !== training.watchHub.generation()) return
+        uploadProgress.value = progress.percent
+        noteLoaded(progress.loaded)
+        statusMessage.value = t('dataset.uploadingOss')
+        wait.showProgress(t('wait.uploading'), progress.percent, speedLabel.value, true)
+      },
+    })
+    if (owner.signal.aborted || uploadOwner !== owner) return
+    if (hubGeneration !== training.watchHub.generation()) {
+      uploadProgress.value = 0
+      statusMessage.value = ''
+      wait.hide()
+      return
+    }
+    if (error || !job) {
+      errorMessage.value = formatDomainError(t, error)
+      statusMessage.value = ''
+      resetSpeed()
+      wait.hide()
+      return
+    }
+    training.watchHub.upsert(job)
+    training.watchHub.watch(job.id)
+    uploadProgress.value = 100
+    statusMessage.value = t('dataset.jobSubmitted')
+    archive.value = null
+    wait.showDone(t('wait.done'), 100, speedLabel.value)
+  } finally {
+    if (uploadOwner === owner) { pending.value = false; uploadOwner = null }
   }
-  if (hubGeneration !== training.watchHub.generation()) {
-    pending.value = false
-    uploadProgress.value = 0
-    statusMessage.value = ''
-    wait.hide()
-    return
-  }
-  pending.value = false
-  if (error || !job) {
-    errorMessage.value = formatDomainError(t, error)
-    statusMessage.value = ''
-    resetSpeed()
-    wait.hide()
-    return
-  }
-  training.watchHub.upsert(job)
-  training.watchHub.watch(job.id)
-  uploadProgress.value = 100
-  statusMessage.value = t('dataset.jobSubmitted')
-  archive.value = null
-  wait.showDone(t('wait.done'), 100, speedLabel.value)
 }
 </script>
 
@@ -156,6 +153,8 @@ async function uploadArchive() {
     <p v-if="statusMessage" class="upload-status">{{ statusMessage }}</p>
     <p v-if="errorMessage" class="upload-error">{{ errorMessage }}</p>
     <WaitOverlay
+      :cancellable="!waitView.complete"
+      @cancel="cancelUpload()"
       :visible="waitView.visible"
       :phase="waitView.phase"
       :title="waitView.title"
