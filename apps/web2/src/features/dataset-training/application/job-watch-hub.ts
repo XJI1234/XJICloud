@@ -119,12 +119,8 @@ export function createJobWatchHub(deps: {
           }
           if (!error && snapshot) {
             failures.delete(jobId)
+            // Let reconciliation keep observing pending cleanup or cancellation.
             applySnapshot(snapshot)
-            if (isTerminalJob(snapshot.status)) {
-              stop(jobId)
-              emit()
-              return
-            }
           }
           connect(jobId, watch)
         })

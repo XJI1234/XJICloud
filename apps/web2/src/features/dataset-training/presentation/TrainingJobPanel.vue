@@ -22,6 +22,7 @@ const loadError = ref('')
 const actionError = ref('')
 const actionMessage = ref('')
 let loadGeneration = 0
+let disposed = false
 
 const statusLabel = computed<Record<JobStatus, string>>(() => ({
   PENDING: t('training.status.pending'),
@@ -47,7 +48,9 @@ function badgeClass(status: JobStatus) {
   }
 }
 
+// Load jobs only while this component owns the result.
 async function loadJobs() {
+  if (disposed) return
   const requestGeneration = ++loadGeneration
   const requestedProjectId = props.projectId
   if (!requestedProjectId) {
@@ -59,7 +62,7 @@ async function loadJobs() {
   loading.value = true
   loadError.value = ''
   const [error, data] = await training.list(requestedProjectId)
-  if (requestGeneration !== loadGeneration || requestedProjectId !== props.projectId) {
+  if (disposed || requestGeneration !== loadGeneration || requestedProjectId !== props.projectId) {
     return
   }
   loading.value = false
@@ -113,11 +116,13 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   loadGeneration += 1
   stopWatch()
   training.watchHub.clear()
 })
 
+// Ignore mutation results after the component has unmounted.
 async function mutate(job: TrainingJob) {
   actionError.value = ''
   actionMessage.value = ''
@@ -130,6 +135,7 @@ async function mutate(job: TrainingJob) {
     return
   }
   const [error] = await training.cancelOrDelete(job)
+  if (disposed) return
   if (error) {
     actionError.value = formatDomainError(t, error)
     return

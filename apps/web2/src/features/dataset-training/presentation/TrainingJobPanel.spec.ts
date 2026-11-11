@@ -202,3 +202,69 @@ describe('TrainingJobPanel cleanup presentation', () => {
     }
   })
 })
+
+// Late mutation results must leave the next project and its observers untouched.
+describe('TrainingJobPanel mutation ownership', () => {
+  // Exercise both user actions through the mounted panel and real composable.
+  it.each(['cancel', 'delete'] as const)(
+    'does not restore old project jobs after unmount during pending %s',
+    async (action) => {
+      const oldJob = lifecycleJob(action === 'cancel' ? 'RUNNING' : 'COMPLETED', {
+        cancellationPending: false,
+        cleanupPending: false,
+      })
+      const staleJob = { ...oldJob, status: 'CANCELLED' as const, cleanupPending: true }
+      const cancelResponse = deferred<Result<TrainingJob>>()
+      const deleteResponse = deferred<Result<void>>()
+      const listByProject = vi.fn<TrainingJobRepository['listByProject']>()
+        .mockResolvedValueOnce(ok([oldJob]))
+        .mockResolvedValue(ok([staleJob]))
+      const cancel = vi.fn<TrainingJobRepository['cancel']>(() => cancelResponse.promise)
+      const deleteJob = vi.fn<TrainingJobRepository['delete']>(() => deleteResponse.promise)
+      const jobs = {
+        listByProject,
+        getById: async () => ok(staleJob),
+        cancel,
+        delete: deleteJob,
+      } as unknown as TrainingJobRepository
+      const unsubscribe = vi.fn()
+      const subscribe = vi.fn(() => unsubscribe)
+      const jobWatch = createJobWatchHub({ jobs, events: { subscribe } })
+      const container = { jobs, jobWatch } as unknown as Web2Container
+      const root = document.createElement('div')
+      const app = createApp(TrainingJobPanel, { projectId: 'project-1' })
+      app.provide(CONTAINER_KEY, container)
+      app.use(i18n)
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      app.mount(root)
+      let mounted = true
+
+      try {
+        await flushPromises()
+        jobActionButton(root).click()
+        await flushPromises()
+        expect(action === 'cancel' ? cancel : deleteJob).toHaveBeenCalledWith('job-1')
+
+        app.unmount()
+        mounted = false
+        const nextProjectJob = job('next-job', 'project-next')
+        jobWatch.replaceAll([nextProjectJob])
+        const subscriptionsAfterUnmount = subscribe.mock.calls.length
+
+        cancelResponse.resolve(ok(staleJob))
+        deleteResponse.resolve(ok(undefined))
+        await flushPromises()
+        await flushPromises()
+
+        expect(jobWatch.jobs()).toEqual([nextProjectJob])
+        expect(listByProject).toHaveBeenCalledTimes(1)
+        expect(subscribe).toHaveBeenCalledTimes(subscriptionsAfterUnmount)
+      } finally {
+        confirm.mockRestore()
+        if (mounted) app.unmount()
+        jobWatch.clear()
+        root.remove()
+      }
+    },
+  )
+})

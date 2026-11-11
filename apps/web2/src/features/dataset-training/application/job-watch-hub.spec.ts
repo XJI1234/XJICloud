@@ -385,6 +385,46 @@ describe('job observer ownership and recovery', () => {
     expect(subscribe).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  // Terminal business status must not end observation while cloud cleanup is pending.
+  it.each(['CANCELLED', 'COMPLETED'] as const)(
+    'keeps observing a reconnected %s snapshot until cleanup finishes',
+    async (status) => {
+      vi.useFakeTimers()
+      const pendingCleanup = {
+        ...baseJob,
+        status,
+        cleanupPending: true,
+        updatedAt: '2026-10-18T09:01:00Z',
+      }
+      const getById = vi.fn()
+        .mockResolvedValueOnce(ok(pendingCleanup))
+        .mockResolvedValue(ok({
+          ...pendingCleanup,
+          cleanupPending: false,
+          cloudStatus: 'TERMINATED',
+          updatedAt: '2026-10-18T09:02:00Z',
+        }))
+      const { hub, handlers, unsubscribe } = fixture(getById)
+
+      try {
+        handlers[0]!.close?.(new DomainError('SSE_CONNECT_FAILED'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(hub.jobs()[0]).toMatchObject({ status, cleanupPending: true })
+
+        await vi.advanceTimersByTimeAsync(29_000)
+        expect(hub.jobs()[0]).toMatchObject({
+          status,
+          cleanupPending: false,
+          cloudStatus: 'TERMINATED',
+        })
+        expect(unsubscribe).toHaveBeenCalledOnce()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        hub.clear()
+      }
+    },
+  )
   it('bounds automatic recovery, permits manual retry and cancels timers on stop', async () => {
     vi.useFakeTimers()
     const { hub, handlers, subscribe } = fixture(vi.fn(async () => err(new DomainError('NETWORK'))))
