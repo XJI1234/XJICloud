@@ -42,7 +42,3 @@ Cookies
 tmp/
 docs/superpowers
 .superpowers/
-
-# Local agent configuration
-/.codex/
-.agent-teams/
