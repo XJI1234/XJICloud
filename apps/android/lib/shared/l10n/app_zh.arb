@@ -168,6 +168,23 @@
   "jobCompleted": "已完成",
   "jobFailed": "失败",
   "jobCancelled": "已取消",
+  "jobCancellationAccepted": "已接受取消请求",
+  "jobCancellationPending": "取消中",
+  "jobCleanupPending": "正在清理云端资源",
+  "jobComputeWaiting": "等待算力任务创建",
+  "jobComputeStarting": "算力实例启动中",
+  "jobComputeRunning": "算力任务运行中",
+  "jobComputeSucceeded": "算力任务已完成",
+  "jobComputeFailed": "算力任务失败",
+  "jobComputeCancelled": "算力任务已取消",
+  "jobComputeReason": "状态原因：{reason}",
+  "@jobComputeReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "viewerOpenLocal": "打开本机 PLY/SPZ",
   "viewerChooseCloud": "浏览云端模型",
   "viewerOpen": "查看模型",

@@ -557,6 +557,38 @@ class AppLocalizationsEn extends AppLocalizations {
   String get jobCancelled => 'Cancelled';
 
   @override
+  String get jobCancellationAccepted => 'Cancellation request accepted';
+
+  @override
+  String get jobCancellationPending => 'Cancellation in progress';
+
+  @override
+  String get jobCleanupPending => 'Cleaning up cloud resources';
+
+  @override
+  String get jobComputeWaiting => 'Waiting for compute task creation';
+
+  @override
+  String get jobComputeStarting => 'Compute instance starting';
+
+  @override
+  String get jobComputeRunning => 'Compute task running';
+
+  @override
+  String get jobComputeSucceeded => 'Compute task completed';
+
+  @override
+  String get jobComputeFailed => 'Compute task failed';
+
+  @override
+  String get jobComputeCancelled => 'Compute task cancelled';
+
+  @override
+  String jobComputeReason(String reason) {
+    return 'Status reason: $reason';
+  }
+
+  @override
   String get viewerOpenLocal => 'Open local PLY/SPZ';
 
   @override

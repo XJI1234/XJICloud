@@ -13,6 +13,7 @@ import '../domain/training_job_repository.dart';
 import '../domain/training_output_port.dart';
 import '../domain/object_storage_port.dart';
 import '../domain/job_event_port.dart';
+import '../domain/job_policy.dart';
 import '../domain/upload_checkpoint_port.dart';
 import '../application/prepare_dataset.dart';
 import '../application/submit_dataset.dart';
@@ -415,25 +416,56 @@ final class UploadController extends ChangeNotifier {
     };
   }
 
-  void _reconcileWatches(String project, int g) {
+  /// 只为仍需观察的任务保留共享 watcher；上一轮已确认结束而现在又需要观察时，
+  /// 用 refresh 唤醒已结束的 watcher（不重建订阅、不重置健康轮询）。
+  void _reconcileWatches(
+    String project,
+    int g, {
+    Map<String, TrainingJob> previous = const {},
+  }) {
     if (!_projectRefs.containsKey(project) || !_current(g)) return;
     for (final job in jobsFor(project)) {
-      _leases.putIfAbsent(
-        job.id,
-        () => watchers.retain(
-          job.id,
-          g,
-          () => _current(g),
-          _updateJob,
-          onError: (error) {
-            if (_current(g)) {
-              _listErrors[project] = error;
-              _notify();
-            }
-          },
-        ),
-      );
+      final hadLease = _leases.containsKey(job.id), before = previous[job.id];
+      _watchJob(job, g);
+      if (hadLease &&
+          before != null &&
+          !shouldWatchJob(before) &&
+          shouldWatchJob(job)) {
+        watchers.refresh(job.id, g);
+      }
     }
+  }
+
+  void _watchJob(TrainingJob job, int g) {
+    if (!_current(g) ||
+        !_projectRefs.containsKey(job.projectId) ||
+        !shouldWatchJob(job)) {
+      return;
+    }
+    _leases.putIfAbsent(
+      job.id,
+      () => watchers.retain(
+        job.id,
+        g,
+        () => _current(g),
+        _updateJob,
+        onError: (error) {
+          if (_current(g)) {
+            _listErrors[job.projectId] = error;
+            _notify();
+          }
+        },
+      ),
+    );
+  }
+
+  /// 用取消返回的完整快照唤醒已结束的观察；健康观察立即校正一次。
+  void _resumeWatch(TrainingJob job, int g) {
+    if (!_leases.containsKey(job.id)) {
+      _watchJob(job, g);
+      return;
+    }
+    if (shouldWatchJob(job)) watchers.refresh(job.id, g);
   }
 
   void _updateJob(TrainingJob job) {
@@ -476,7 +508,7 @@ final class UploadController extends ChangeNotifier {
       for (final id in old.keys.where((id) => !value.any((j) => j.id == id))) {
         _leases.remove(id)?.release();
       }
-      _reconcileWatches(project, g);
+      _reconcileWatches(project, g, previous: old);
     } else if (result case Failure<List<TrainingJob>>(:final error)) {
       _listErrors[project] = error;
     }
@@ -565,8 +597,7 @@ final class UploadController extends ChangeNotifier {
             error = const DomainError('job_state');
             return false;
           }
-          if (value.status != JobStatus.completed &&
-              value.status != JobStatus.cancelled) {
+          if (canCancelJob(value)) {
             final cancelled = await repository.cancel(value.id, g);
             if (!_current(g)) return false;
             if (cancelled case Failure<TrainingJob>(:final error)) {
@@ -628,7 +659,8 @@ final class UploadController extends ChangeNotifier {
       if (!_current(g)) return;
       if (result case Success<TrainingJob>(:final value)) {
         _updateJob(value);
-        watchers.refresh(job.id, g);
+        // 取消响应可能带回新的 pending：唤醒已结束的观察或立即校正现有观察。
+        _resumeWatch(value, g);
       } else {
         error = (result as Failure<TrainingJob>).error;
       }

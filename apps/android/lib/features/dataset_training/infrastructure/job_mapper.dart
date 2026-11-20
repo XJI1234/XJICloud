@@ -22,6 +22,24 @@ abstract final class JobMapper {
     return value;
   }
 
+  /// 云状态文本：缺失或显式 null 保持 null，类型错误与超长按协议错误拒绝。
+  static String? cloudText(Object? value) => value == null ? null : text(value);
+
+  /// 云状态布尔：缺失或显式 null 归一化为 false，其它非 bool 一律拒绝。
+  static bool flag(Object? value) {
+    if (value == null) return false;
+    if (value is! bool) throw const FormatException('flag');
+    return value;
+  }
+
+  /// SSE 可空时间：缺失或 null 允许，出现时必须可解析。
+  static DateTime? optionalTime(Object? value) {
+    if (value == null) return null;
+    final parsed = DateTime.tryParse(text(value));
+    if (parsed == null) throw const FormatException('time');
+    return parsed;
+  }
+
   static TrainingJob job(Object? data) {
     if (data is! Map<String, dynamic> ||
         data['id'] is! String ||
@@ -50,6 +68,11 @@ abstract final class JobMapper {
       errorMessage: data['errorMessage'] == null
           ? null
           : text(data['errorMessage']),
+      computeStatus: cloudText(data['computeStatus']),
+      cloudStatus: cloudText(data['cloudStatus']),
+      computeStatusReason: cloudText(data['computeStatusReason']),
+      cancellationPending: flag(data['cancellationPending']),
+      cleanupPending: flag(data['cleanupPending']),
       createdAt: created,
       updatedAt: updated,
     );
@@ -70,6 +93,12 @@ abstract final class JobMapper {
       progress: data['progress'],
       stage: text(data['stage'], optional: true),
       message: text(data['message'], optional: true),
+      computeStatus: cloudText(data['computeStatus']),
+      cloudStatus: cloudText(data['cloudStatus']),
+      computeStatusReason: cloudText(data['computeStatusReason']),
+      cancellationPending: flag(data['cancellationPending']),
+      cleanupPending: flag(data['cleanupPending']),
+      updatedAt: optionalTime(data['updatedAt']),
     );
   }
 

@@ -530,6 +530,38 @@ class AppLocalizationsZh extends AppLocalizations {
   String get jobCancelled => '已取消';
 
   @override
+  String get jobCancellationAccepted => '已接受取消请求';
+
+  @override
+  String get jobCancellationPending => '取消中';
+
+  @override
+  String get jobCleanupPending => '正在清理云端资源';
+
+  @override
+  String get jobComputeWaiting => '等待算力任务创建';
+
+  @override
+  String get jobComputeStarting => '算力实例启动中';
+
+  @override
+  String get jobComputeRunning => '算力任务运行中';
+
+  @override
+  String get jobComputeSucceeded => '算力任务已完成';
+
+  @override
+  String get jobComputeFailed => '算力任务失败';
+
+  @override
+  String get jobComputeCancelled => '算力任务已取消';
+
+  @override
+  String jobComputeReason(String reason) {
+    return '状态原因：$reason';
+  }
+
+  @override
   String get viewerOpenLocal => '打开本机 PLY/SPZ';
 
   @override

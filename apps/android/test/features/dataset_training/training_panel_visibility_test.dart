@@ -32,6 +32,51 @@ class _CountedEvents extends Events {
   }
 }
 
+/// 单任务仓储：返回同一个可切换的完整对象，用于终态 pending 的可见性与唤醒回归。
+class _CloudJobs extends Jobs {
+  _CloudJobs(this.value);
+  TrainingJob value;
+  int lists = 0;
+  @override
+  Future<Result<TrainingJob>> get(String id, int generation) async {
+    gets++;
+    return Success(value);
+  }
+
+  @override
+  Future<Result<List<TrainingJob>>> list(String project, int generation) async {
+    lists++;
+    return Success([value]);
+  }
+}
+
+/// 取消返回另一个完整对象，用于验证取消后的立即校正。
+class _CancelCloudJobs extends _CloudJobs {
+  _CancelCloudJobs(super.value, this.cancelled);
+  final TrainingJob cancelled;
+  @override
+  Future<Result<TrainingJob>> cancel(String id, int generation) async {
+    cancels++;
+    return Success(value = cancelled);
+  }
+}
+
+TrainingJob cloudJob(
+  JobStatus status, {
+  bool cancellationPending = false,
+  bool cleanupPending = false,
+}) => TrainingJob(
+  id: 'j',
+  projectId: 'p',
+  name: 'scan',
+  status: status,
+  progress: 100,
+  cancellationPending: cancellationPending,
+  cleanupPending: cleanupPending,
+  createdAt: DateTime.utc(2026),
+  updatedAt: DateTime.utc(2026),
+);
+
 void main() {
   for (final summary in [false, true]) {
     for (final degraded in [false, true]) {
@@ -193,6 +238,347 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         router.dispose();
         showRoot.dispose();
+        c.dispose();
+        sessions.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'list refresh wakes a finished watcher for C-only, L-only and active states',
+    (tester) async {
+      final sessions = SessionCoordinator(MemoryStore());
+      await sessions.activate(session());
+      final repo = _CloudJobs(cloudJob(JobStatus.running));
+      final events = _CountedEvents();
+      final c = UploadController(
+        repo,
+        Sources(),
+        Storage(),
+        Journal(),
+        events,
+        sessions,
+      )..synchronize();
+      final release = c.retainProject('p');
+      try {
+        await tester.pump();
+        expect(repo.lists, 1);
+        expect(repo.gets, 1);
+        expect(events.connections.length, 1);
+        expect(events.active, 1);
+        // 完整终态且两项 pending 为 false：15 秒校正后结束观察。
+        repo.value = cloudJob(JobStatus.completed);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 2);
+        expect(events.active, 0);
+        // 同一终态列表：不建立新观察，重复刷新不新增 GET/SSE。
+        await c.refresh('p');
+        await c.refresh('p');
+        await tester.pump();
+        expect(repo.gets, 2);
+        expect(events.connections.length, 1);
+        // C-only：列表唤醒已结束的 watcher，立即 GET 并按 15 秒继续。
+        repo.value = cloudJob(JobStatus.cancelled, cancellationPending: true);
+        await c.refresh('p');
+        await tester.pump();
+        expect(repo.gets, 3);
+        expect(events.connections.length, 1);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 4);
+        // 归零后停止。
+        repo.value = cloudJob(JobStatus.cancelled);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 5);
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, 5);
+        // L-only：再次唤醒并继续观察，归零后停止。
+        repo.value = cloudJob(JobStatus.completed, cleanupPending: true);
+        await c.refresh('p');
+        await tester.pump();
+        expect(repo.gets, 6);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 7);
+        repo.value = cloudJob(JobStatus.completed);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 8);
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, 8);
+        // 活动状态：唤醒后立即 GET 并恢复一次 SSE。
+        repo.value = cloudJob(JobStatus.running);
+        await c.refresh('p');
+        await tester.pump();
+        expect(repo.gets, 9);
+        expect(events.connections.length, 2);
+        expect(events.active, 1);
+        // 健康的共享观察不被列表刷新重建或重置：刷新落在 15 秒节奏中间也应按原时点 GET。
+        await tester.pump(const Duration(seconds: 10));
+        await c.refresh('p');
+        await c.refresh('p');
+        await tester.pump();
+        expect(repo.gets, 9);
+        expect(events.connections.length, 2);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        expect(repo.gets, 10);
+        expect(events.connections.length, 2);
+        release();
+        final idle = repo.gets;
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, idle);
+        expect(events.active, 0);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        c.dispose();
+        sessions.dispose();
+      }
+    },
+  );
+
+  for (final pending in <String, (TrainingJob, String)>{
+    'cancellation only': (
+      cloudJob(JobStatus.cancelled, cancellationPending: true),
+      'Cancellation in progress',
+    ),
+    'cleanup only': (
+      cloudJob(JobStatus.completed, cleanupPending: true),
+      'Cleaning up cloud resources',
+    ),
+  }.entries) {
+    testWidgets(
+      'indexed shell stops terminal ${pending.key} polling and resumes on return',
+      (tester) async {
+        final sessions = SessionCoordinator(MemoryStore());
+        await sessions.activate(session());
+        final repo = _CloudJobs(pending.value.$1);
+        final events = _CountedEvents();
+        final c = UploadController(
+          repo,
+          Sources(),
+          Storage(),
+          Journal(),
+          events,
+          sessions,
+        )..synchronize();
+        final router = createAppRouter(
+          initialLocation: '/projects',
+          routes: [
+            createMobileShellRoute(
+              destinations: ShellDestinations(
+                home: (_, _) => const Text('Home'),
+                projects: (_, _) => SingleChildScrollView(
+                  child: TrainingJobPanel(controller: c, projectId: 'p'),
+                ),
+                viewer: (_, _) => const Text('Viewer'),
+                account: (_, _) => const Text('Account'),
+              ),
+              onUpload: (_) {},
+            ),
+          ],
+        );
+        try {
+          await tester.pumpWidget(
+            XjiCloudApp(router: router, locale: const Locale('en')),
+          );
+          await tester.pumpAndSettle();
+          expect(repo.gets, 1);
+          expect(repo.lists, 1);
+          expect(events.connections.length, 1);
+          expect(events.active, 0);
+          expect(find.text(pending.value.$2), findsOneWidget);
+          // 终态 pending：健康/降级分支之外按 15 秒继续 GET。
+          await tester.pump(const Duration(seconds: 15));
+          await tester.pump();
+          expect(repo.gets, 2);
+          // 隐藏最后一个消费者：30 秒无 GET，也没有新订阅。
+          await tester.tap(find.byKey(const Key('nav-account')));
+          await tester.pumpAndSettle();
+          final hidden = repo.gets, hiddenLists = repo.lists;
+          await tester.pump(const Duration(seconds: 30));
+          expect(repo.gets, hidden);
+          expect(repo.lists, hiddenLists);
+          expect(events.connections.length, 1);
+          // 返回：立即 GET 并保留 pending，15 秒继续。
+          await tester.tap(find.byKey(const Key('nav-projects')));
+          await tester.pumpAndSettle();
+          expect(repo.gets, hidden + 1);
+          final job = c.jobsFor('p').single;
+          expect(job.cancellationPending || job.cleanupPending, isTrue);
+          expect(events.connections.length, 2);
+          expect(events.active, 0);
+          await tester.pump(const Duration(seconds: 15));
+          await tester.pump();
+          expect(repo.gets, hidden + 2);
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          router.dispose();
+          c.dispose();
+          sessions.dispose();
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'visible home and project panels share terminal pending observation',
+    (tester) async {
+      final sessions = SessionCoordinator(MemoryStore());
+      await sessions.activate(session());
+      final repo = _CloudJobs(
+        cloudJob(JobStatus.cancelled, cancellationPending: true),
+      );
+      final events = _CountedEvents();
+      final c = UploadController(
+        repo,
+        Sources(),
+        Storage(),
+        Journal(),
+        events,
+        sessions,
+      )..synchronize();
+      final showSummary = ValueNotifier(true);
+      final router = createAppRouter(
+        initialLocation: '/projects',
+        routes: [
+          createMobileShellRoute(
+            destinations: ShellDestinations(
+              home: (_, _) => const Text('Home'),
+              projects: (_, _) => SingleChildScrollView(
+                child: TrainingJobPanel(controller: c, projectId: 'p'),
+              ),
+              viewer: (_, _) => const Text('Viewer'),
+              account: (_, _) => const Text('Account'),
+            ),
+            onUpload: (_) {},
+          ),
+        ],
+      );
+      try {
+        await tester.pumpWidget(
+          XjiCloudApp(
+            router: router,
+            locale: const Locale('en'),
+            builder: (_, child) => ValueListenableBuilder(
+              valueListenable: showSummary,
+              builder: (_, visible, _) => Column(
+                children: [
+                  if (visible)
+                    SizedBox(
+                      height: 220,
+                      child: SingleChildScrollView(
+                        child: TrainingJobPanel(
+                          controller: c,
+                          projectId: 'p',
+                          summary: true,
+                        ),
+                      ),
+                    ),
+                  Expanded(child: child!),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(repo.gets, 1);
+        expect(events.connections.length, 1);
+        // 隐藏工程面板（切到账号页），主页摘要仍可见 → 共享观察继续。
+        await tester.tap(find.byKey(const Key('nav-account')));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 2);
+        expect(events.connections.length, 1);
+        // 回到工程页并隐藏摘要：工程面板单独保持观察。
+        await tester.tap(find.byKey(const Key('nav-projects')));
+        await tester.pumpAndSettle();
+        showSummary.value = false;
+        await tester.pumpAndSettle();
+        final single = repo.gets;
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, single + 1);
+        // 后台 30 秒无 GET；回前台立即 GET 并按 15 秒继续。
+        c.background();
+        final background = repo.gets;
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, background);
+        c.foreground();
+        await tester.pump();
+        expect(repo.gets, background + 1);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, background + 2);
+        expect(events.connections.length, 1);
+        // 隐藏最后一个消费者：无 Timer/SSE。
+        await tester.tap(find.byKey(const Key('nav-account')));
+        await tester.pumpAndSettle();
+        final released = repo.gets;
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, released);
+        expect(events.connections.length, 1);
+        expect(events.active, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        router.dispose();
+        showSummary.dispose();
+        c.dispose();
+        sessions.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'cancel response immediately reconciles the shared watcher and keeps pending',
+    (tester) async {
+      final sessions = SessionCoordinator(MemoryStore());
+      await sessions.activate(session());
+      final job = cloudJob(JobStatus.running);
+      final repo = _CancelCloudJobs(
+        job,
+        cloudJob(JobStatus.cancelled, cancellationPending: true),
+      );
+      final events = _CountedEvents();
+      final c = UploadController(
+        repo,
+        Sources(),
+        Storage(),
+        Journal(),
+        events,
+        sessions,
+      )..synchronize();
+      final release = c.retainProject('p');
+      try {
+        await tester.pump();
+        expect(repo.gets, 1);
+        await c.cancelJob(job);
+        await tester.pump();
+        expect(repo.cancels, 1);
+        // 取消响应立即校正，终态 pending 关闭 SSE 但保留 15 秒 GET。
+        expect(repo.gets, 2);
+        expect(c.jobsFor('p').single.cancellationPending, isTrue);
+        expect(events.active, 0);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 3);
+        // 清理/取消收敛后停止。
+        repo.value = cloudJob(JobStatus.cancelled);
+        await tester.pump(const Duration(seconds: 15));
+        await tester.pump();
+        expect(repo.gets, 4);
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, 4);
+        release();
+        await tester.pump(const Duration(seconds: 30));
+        expect(repo.gets, 4);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
         c.dispose();
         sessions.dispose();
       }

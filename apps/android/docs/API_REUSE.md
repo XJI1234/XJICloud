@@ -50,11 +50,11 @@
 
 ## 3. DTO 与状态
 
-`ProjectResponse` 按真实 record 映射；当前工程/最近工程不是后端属性。`ModelResponse` 为 `id,projectId,fileName,format,sizeBytes,version,createdAt,updatedAt`。`JobResponse` 为 `id,projectId,name,status,progress,stage,message,downloadUrl,errorMessage,createdAt,updatedAt`。
+`ProjectResponse` 按真实 record 映射；当前工程/最近工程不是后端属性。`ModelResponse` 为 `id,projectId,fileName,format,sizeBytes,version,createdAt,updatedAt`。`JobResponse` 为 `id,projectId,name,status,progress,stage,message,downloadUrl,errorMessage,createdAt,updatedAt,computeStatus,cloudStatus,computeStatusReason,cancellationPending,cleanupPending`。后五个是 ECI 云生命周期投影：三个 `String` 可空（未知值、空串、null 原样保留，不映射成业务 `status`，不据此推断 pending），两个 `boolean` 非空。旧响应缺字段时 Android 按 null/false 兼容；出现非 null 的错类型（数字、字符串 `"true"`、对象等）按协议失败拒绝，不猜值。三个云状态文本沿用 16384 字符上限，不做 trim 或改写。
 
-状态严格为 `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`；陌生值映射 unknown，不当完成。暂停/等待网络属于本地 UploadSession 状态，不向后端提交虚构的 PAUSED。仅终态可删除任务。
+状态严格为 `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`；陌生值映射 unknown，不当完成。暂停/等待网络属于本地 UploadSession 状态，不向后端提交虚构的 PAUSED。取消/删除/观察与 web2 `job-policy.service.ts` 一致：活跃（PENDING/UPLOADING/QUEUED/RUNNING）且 `cancellationPending=false` 才能取消；终态且 `cancellationPending`、`cleanupPending` 都为 false 才能删除；任一 pending 为 true 时继续观察。`cleanupPending=true` 且已接受取消或已终态，才提示“正在清理云端资源”；活动任务仅 `cleanupPending=true` 不提示清理，且仍可取消。FAILED 属于终态，不可取消。
 
-SSE parser 需要增量 UTF-8、半帧缓存、CRLF/LF、多行 data、注释/心跳处理；当前后端无心跳，parser 兼容不代表后端已发送。实际 progress payload 仅 `jobId,status,progress,stage,message`，不含 `downloadUrl/errorMessage`。后端 subscribe 不推初始状态，也无 Last-Event-ID 重放承诺；不能依赖等待首事件才查询。前台立即 GET 并订阅，健康流仍每 15 秒 GET 校正，失败降级 5 秒；用会话代际/观察序号丢弃迟到快照。COMPLETED/FAILED 事件后 GET 完整响应成功再停止，失败保留可重试的快照查询。CANCELLED 停 SSE 但前台有页面订阅者时继续 15 秒 GET，允许 Worker 回写后恢复观察；离页/后台停掉，重新进入必查状态。
+SSE parser 需要增量 UTF-8、半帧缓存、CRLF/LF、多行 data、注释/心跳处理；当前后端无心跳，parser 兼容不代表后端已发送。实际 progress payload 为 `jobId,status,progress,stage,message` 加上同名的 `computeStatus,cloudStatus,computeStatusReason,cancellationPending,cleanupPending` 与可空 `updatedAt`；仍不含 `downloadUrl/errorMessage`。旧服务短 publish 重载会传 null/false：缺 `updatedAt` 的事件保留当前时间，缺字符串字段不覆盖已有云状态，旧帧的 false 默认值可能临时清空 pending 提示，因此终态必须由完整 GET 决定。后端 subscribe 不推初始状态，也无 Last-Event-ID 重放承诺；不能依赖等待首事件才查询。前台立即 GET 并订阅，健康流仍每 15 秒 GET 校正，失败降级 5 秒；用会话代际/观察序号丢弃迟到快照，并在两端 `updatedAt` 都存在时拒绝严格更旧的快照/事件（相等允许补齐信息）。任何终态事件（COMPLETED/FAILED/CANCELLED）都先 GET 完整响应：只有完整快照确认两个 pending 都为 false 才停止观察；仍有 pending 时关闭 SSE、保留 15 秒完整 GET 直到清理收敛，GET 失败保留可重试的快照查询。CANCELLED 不再触发永久轮询：确认无 pending 后同样停止，之后靠离页重进、回前台或主动刷新重新查询；校正到更晚的 RUNNING/QUEUED 时接受服务端状态并恢复一次 SSE。取消返回的完整对象若显示两项 pending 都已归零，客户端不额外触发请求，旧的活动观察最迟在下一次 15 秒校正 GET 后停止（有界延迟）。离页/后台停掉，重新进入必查状态。
 
 ## 4. 图片逻辑归档
 

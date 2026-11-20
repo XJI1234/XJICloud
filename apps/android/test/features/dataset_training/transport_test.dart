@@ -9,6 +9,7 @@ import 'package:xjicloud_mobile/shared/infrastructure/api_client.dart';
 import 'package:xjicloud_mobile/shared/domain/cancellation.dart';
 import 'package:xjicloud_mobile/shared/domain/domain_error.dart';
 import 'package:xjicloud_mobile/shared/domain/result.dart';
+import 'package:xjicloud_mobile/features/dataset_training/domain/training_job.dart';
 import 'package:xjicloud_mobile/features/dataset_training/infrastructure/sse_job_event_adapter.dart';
 import 'package:xjicloud_mobile/features/dataset_training/infrastructure/http_training_job_repository.dart';
 
@@ -37,6 +38,33 @@ class ApiTransport implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+Map<String, dynamic> jobJson() => {
+  'id': id,
+  'projectId': id,
+  'name': 'scan',
+  'status': 'CANCELLED',
+  'progress': 55,
+  'stage': 'cleanup',
+  'message': 'cancelled by user',
+  'downloadUrl': null,
+  'errorMessage': null,
+  'createdAt': '2026-10-19T00:00:00Z',
+  'updatedAt': '2026-10-19T01:00:00Z',
+  'computeStatus': 'CANCELLED',
+  'cloudStatus': 'CANCELLED',
+  'computeStatusReason': 'user cancel',
+  'cancellationPending': true,
+  'cleanupPending': true,
+};
+
+void assertCloudFields(TrainingJob job) {
+  expect(job.computeStatus, 'CANCELLED');
+  expect(job.cloudStatus, 'CANCELLED');
+  expect(job.computeStatusReason, 'user cancel');
+  expect(job.cancellationPending, isTrue);
+  expect(job.cleanupPending, isTrue);
 }
 
 void main() {
@@ -103,6 +131,84 @@ void main() {
         (await repo.get('../admin', s.generation) as Failure).error.code,
         'request',
       );
+    },
+  );
+  test('older responses without cloud fields stay readable', () async {
+    final s = SessionCoordinator(MemoryStore());
+    await s.activate(session());
+    addTearDown(s.dispose);
+    final payload = jobJson()
+      ..remove('computeStatus')
+      ..remove('cloudStatus')
+      ..remove('computeStatusReason')
+      ..remove('cancellationPending')
+      ..remove('cleanupPending');
+    final transport = ApiTransport()..data = payload,
+        api = ApiClient(
+          origin: 'https://api.test',
+          sessions: s,
+          dio: Dio()..httpClientAdapter = transport,
+        );
+    addTearDown(api.close);
+    final result = await HttpTrainingJobRepository(api).get(id, s.generation);
+    final job = (result as Success<TrainingJob>).value;
+    expect(job.status, JobStatus.cancelled);
+    expect(job.computeStatus, isNull);
+    expect(job.cloudStatus, isNull);
+    expect(job.computeStatusReason, isNull);
+    expect(job.cancellationPending, isFalse);
+    expect(job.cleanupPending, isFalse);
+  });
+  test('get, cancel, complete and list all map the cloud fields', () async {
+    final s = SessionCoordinator(MemoryStore());
+    await s.activate(session());
+    addTearDown(s.dispose);
+    final transport = ApiTransport()..data = jobJson(),
+        api = ApiClient(
+          origin: 'https://api.test',
+          sessions: s,
+          dio: Dio()..httpClientAdapter = transport,
+        );
+    addTearDown(api.close);
+    final repo = HttpTrainingJobRepository(api);
+    for (final result in [
+      await repo.get(id, s.generation),
+      await repo.cancel(id, s.generation),
+      await repo.complete(id, id, s.generation),
+    ]) {
+      assertCloudFields((result as Success<TrainingJob>).value);
+    }
+    transport.data = [jobJson()];
+    final listed = await repo.list(id, s.generation);
+    assertCloudFields((listed as Success<List<TrainingJob>>).value.single);
+  });
+  test(
+    'a wrong cloud field type is a protocol failure, not a fake default',
+    () async {
+      final s = SessionCoordinator(MemoryStore());
+      await s.activate(session());
+      addTearDown(s.dispose);
+      final transport = ApiTransport()..data = jobJson(),
+          api = ApiClient(
+            origin: 'https://api.test',
+            sessions: s,
+            dio: Dio()..httpClientAdapter = transport,
+          );
+      addTearDown(api.close);
+      final repo = HttpTrainingJobRepository(api);
+      for (final entry in <String, Object?>{
+        'cleanupPending': 'yes',
+        'cancellationPending': 1,
+        'computeStatus': 5,
+      }.entries) {
+        transport.data = jobJson()..[entry.key] = entry.value;
+        final result = await repo.get(id, s.generation);
+        expect(
+          (result as Failure<TrainingJob>).error.code,
+          'protocol',
+          reason: entry.key,
+        );
+      }
     },
   );
 }

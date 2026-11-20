@@ -56,6 +56,7 @@ final class JobWatchers {
     }
   }
 
+  /// 立即校正并重新开始已确认结束的观察（例如取消响应带回新的 pending）。
   void refresh(String id, int generation) =>
       _watches['$generation:$id']?.refresh();
   void dispose() {
@@ -100,16 +101,22 @@ final class _WatchJob {
     _finished = false;
     _epoch++;
     refresh();
-    if (snapshot?.status != JobStatus.cancelled) _connect();
-    _schedule();
+    // 终态快照只需完整 GET 校正；确认仍在清理时才重新订阅。
+    if (snapshot == null || isActiveJob(snapshot!.status)) _connect();
   }
 
   void stop() {
     _active = false;
     _epoch++;
-    _timer?.cancel();
-    _timer = null;
+    _cancelTimer();
     _closeEvents();
+  }
+
+  /// 立即 GET 完整快照，并按结果重新判定是否继续观察；也可唤醒已停止的观察。
+  void refresh() {
+    _finished = false;
+    _schedule();
+    unawaited(_load());
   }
 
   void _emit() {
@@ -128,13 +135,15 @@ final class _WatchJob {
     _subscription = null;
   }
 
-  void _schedule() {
+  void _cancelTimer() {
     _timer?.cancel();
+    _timer = null;
+  }
+
+  void _schedule() {
+    _cancelTimer();
     if (!valid || _finished) return;
-    _timer = Timer(Duration(seconds: _degraded ? 5 : 15), () {
-      refresh();
-      _schedule();
-    });
+    _timer = Timer(Duration(seconds: _degraded ? 5 : 15), refresh);
   }
 
   void _connect() {
@@ -158,16 +167,16 @@ final class _WatchJob {
         .listen(
           (event) {
             if (!valid || _connection != token || event.jobId != id) return;
+            if (isOlderSnapshot(event.updatedAt, snapshot?.updatedAt)) return;
             _revision++;
             _lastEvent = event;
             final wasDegraded = _degraded;
             _degraded = false;
             snapshot = snapshot?.progressUpdate(event);
             _emit();
-            if (event.status == JobStatus.cancelled) {
-              _closeEvents();
-              _schedule();
-            } else if (needsTerminalSnapshot(event.status)) {
+            if (needsTerminalSnapshot(event.status)) {
+              // 终态事件没有产物/详细错误；先取完整快照，CANCELLED 同时关闭 SSE。
+              if (event.status == JobStatus.cancelled) _closeEvents();
               refresh();
             } else if (wasDegraded) {
               _schedule();
@@ -178,8 +187,8 @@ final class _WatchJob {
         );
   }
 
-  Future<void> refresh() async {
-    if (!valid || _finished) return;
+  Future<void> _load() async {
+    if (!valid) return;
     final epoch = _epoch, revision = _revision, request = ++_request;
     final result = await repository.get(id, generation);
     if (!valid || epoch != _epoch || request != _request) return;
@@ -200,28 +209,33 @@ final class _WatchJob {
       }
       return;
     }
-    // A terminal event has no artifact/error details. Keep querying until its full snapshot arrives.
-    if (_lastEvent != null &&
+    // 终态事件必须由完整快照补齐；严格更旧的响应既不能确认清理结束，也不能覆盖较新状态。
+    final pendingTerminal =
+        _lastEvent != null &&
         needsTerminalSnapshot(_lastEvent!.status) &&
-        full.status != _lastEvent!.status) {
+        full.status != _lastEvent!.status &&
+        !isNewerSnapshot(full.updatedAt, snapshot?.updatedAt);
+    if (pendingTerminal ||
+        isOlderSnapshot(full.updatedAt, snapshot?.updatedAt)) {
       _degraded = true;
       _schedule();
       return;
     }
     snapshot = full;
     _lastEvent = null;
+    _degraded = false;
     _emit();
-    if (needsTerminalSnapshot(full.status)) {
+    if (!shouldWatchJob(full)) {
+      // 终态且取消/清理都已收敛：完整快照已证明云资源结束，停止观察。
       _finished = true;
-      _timer?.cancel();
+      _cancelTimer();
       _closeEvents();
-    } else if (full.status == JobStatus.cancelled) {
-      _degraded = false;
-      _closeEvents();
+    } else if (isActiveJob(full.status)) {
+      if (_connection == null) _connect();
       _schedule();
     } else {
-      // CANCELLED may be overwritten by the worker. Reconnect exactly once.
-      if (_connection == null) _connect();
+      // 终态但仍是 pending：关闭 SSE，保留 15 秒完整 GET 直到两项归零。
+      _closeEvents();
       _schedule();
     }
   }

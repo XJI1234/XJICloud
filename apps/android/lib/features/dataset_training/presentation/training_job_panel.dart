@@ -18,6 +18,24 @@ String jobStatusText(AppLocalizations l, JobStatus status) => switch (status) {
   JobStatus.cancelled => l.jobCancelled,
 };
 
+/// 云状态文案：只翻译已识别的类别，未知值不猜测。
+String computeStatusText(AppLocalizations l, ComputeStatusCategory category) =>
+    switch (category) {
+      ComputeStatusCategory.waiting => l.jobComputeWaiting,
+      ComputeStatusCategory.starting => l.jobComputeStarting,
+      ComputeStatusCategory.running => l.jobComputeRunning,
+      ComputeStatusCategory.succeeded => l.jobComputeSucceeded,
+      ComputeStatusCategory.failed => l.jobComputeFailed,
+      ComputeStatusCategory.cancelled => l.jobComputeCancelled,
+    };
+
+/// 单个任务的云状态行；未知、空或缺失时不显示。
+Widget? computeStatusLabel(AppLocalizations l, TrainingJob job) =>
+    switch (computeStatusCategory(job.computeStatus, job.cloudStatus)) {
+      final category? => Text(computeStatusText(l, category)),
+      null => null,
+    };
+
 Future<bool> confirmTrainingAction(
   BuildContext context,
   String title,
@@ -170,7 +188,17 @@ class _TrainingJobPanelState extends State<TrainingJobPanel> {
                           .add_Hm()
                           .format(job.createdAt.toLocal()),
                     ),
-                    Text(jobStatusText(l, job.status)),
+                    Text(
+                      job.cancellationPending
+                          ? l.jobCancellationAccepted
+                          : jobStatusText(l, job.status),
+                    ),
+                    ?computeStatusLabel(l, job),
+                    if (job.cancellationPending) Text(l.jobCancellationPending),
+                    if (isCleanupPending(job)) Text(l.jobCleanupPending),
+                    if (job.computeStatusReason case final reason?
+                        when reason.isNotEmpty)
+                      Text(l.jobComputeReason(reason)),
                     LinearProgressIndicator(
                       value: job.progress / 100,
                       semanticsLabel: jobStatusText(l, job.status),
@@ -188,7 +216,7 @@ class _TrainingJobPanelState extends State<TrainingJobPanel> {
                         spacing: 12,
                         runSpacing: 8,
                         children: [
-                          if (canCancelJob(job.status))
+                          if (canCancelJob(job))
                             TextButton(
                               onPressed: c.mutating(job.id)
                                   ? null
@@ -205,7 +233,7 @@ class _TrainingJobPanelState extends State<TrainingJobPanel> {
                                     },
                               child: Text(l.jobCancel),
                             ),
-                          if (canDeleteJob(job.status))
+                          if (canDeleteJob(job))
                             TextButton(
                               onPressed: c.mutating(job.id)
                                   ? null

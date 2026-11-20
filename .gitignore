@@ -45,3 +45,4 @@ docs/superpowers
 
 # Local agent configuration
 /.codex/
+.agent-teams/

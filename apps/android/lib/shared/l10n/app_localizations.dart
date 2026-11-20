@@ -1106,6 +1106,66 @@ abstract class AppLocalizations {
   /// **'已取消'**
   String get jobCancelled;
 
+  /// No description provided for @jobCancellationAccepted.
+  ///
+  /// In zh, this message translates to:
+  /// **'已接受取消请求'**
+  String get jobCancellationAccepted;
+
+  /// No description provided for @jobCancellationPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消中'**
+  String get jobCancellationPending;
+
+  /// No description provided for @jobCleanupPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在清理云端资源'**
+  String get jobCleanupPending;
+
+  /// No description provided for @jobComputeWaiting.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待算力任务创建'**
+  String get jobComputeWaiting;
+
+  /// No description provided for @jobComputeStarting.
+  ///
+  /// In zh, this message translates to:
+  /// **'算力实例启动中'**
+  String get jobComputeStarting;
+
+  /// No description provided for @jobComputeRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'算力任务运行中'**
+  String get jobComputeRunning;
+
+  /// No description provided for @jobComputeSucceeded.
+  ///
+  /// In zh, this message translates to:
+  /// **'算力任务已完成'**
+  String get jobComputeSucceeded;
+
+  /// No description provided for @jobComputeFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'算力任务失败'**
+  String get jobComputeFailed;
+
+  /// No description provided for @jobComputeCancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'算力任务已取消'**
+  String get jobComputeCancelled;
+
+  /// No description provided for @jobComputeReason.
+  ///
+  /// In zh, this message translates to:
+  /// **'状态原因：{reason}'**
+  String jobComputeReason(String reason);
+
   /// No description provided for @viewerOpenLocal.
   ///
   /// In zh, this message translates to:

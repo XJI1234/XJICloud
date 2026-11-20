@@ -8,11 +8,11 @@ final class MutateJob {
   const MutateJob(this.repository);
   final TrainingJobRepository repository;
   Future<Result<TrainingJob>> cancel(TrainingJob job, int generation) =>
-      canCancelJob(job.status)
+      canCancelJob(job)
       ? repository.cancel(job.id, generation)
       : Future.value(const Failure(DomainError('job_state')));
   Future<Result<void>> delete(TrainingJob job, int generation) =>
-      canDeleteJob(job.status)
+      canDeleteJob(job)
       ? repository.delete(job.id, generation)
       : Future.value(const Failure(DomainError('job_state')));
 }
