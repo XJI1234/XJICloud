@@ -25,6 +25,17 @@ TrainingJob job(
 class MutateJobs implements TrainingJobRepository {
   int cancels = 0, deletes = 0;
   @override
+  Future<Result<Dataset>> getDataset(
+    String projectId,
+    String datasetId,
+    int generation,
+  ) async => const Failure(DomainError('unsupported'));
+  @override
+  Future<Result<TrainingJob>> startTraining(
+    String datasetId,
+    int generation,
+  ) async => const Failure(DomainError('unsupported'));
+  @override
   Future<Result<TrainingJob>> cancel(String id, int generation) async {
     cancels++;
     return Success(job(JobStatus.cancelled, cancellationPending: true));
@@ -44,16 +55,14 @@ class MutateJobs implements TrainingJobRepository {
     int generation,
   ) async => const Failure(DomainError('unsupported'));
   @override
-  Future<Result<TrainingJob>> complete(
+  Future<Result<Dataset>> complete(
     String projectId,
     String jobId,
     int generation,
   ) async => const Failure(DomainError('unsupported'));
   @override
-  Future<Result<List<TrainingJob>>> list(
-    String projectId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
+  Future<Result<List<Dataset>>> list(String projectId, int generation) async =>
+      const Failure(DomainError('unsupported'));
   @override
   Future<Result<TrainingJob>> get(String id, int generation) async =>
       const Failure(DomainError('unsupported'));

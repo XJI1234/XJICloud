@@ -52,6 +52,7 @@ final class UploadController extends ChangeNotifier {
   Cancellation? _cancellation;
   Future<void> _operation = Future.value(), _restoreTask = Future.value();
   final _jobs = <String, List<TrainingJob>>{};
+  final _datasets = <String, List<Dataset>>{};
   final _projectRefs = <String, int>{};
   final _leases = <String, JobWatchLease>{};
   final _loading = <String>{};
@@ -75,6 +76,7 @@ final class UploadController extends ChangeNotifier {
   }
 
   List<TrainingJob> jobsFor(String p) => _jobs[p] ?? const [];
+  List<Dataset> datasetsFor(String p) => _datasets[p] ?? const [];
   bool loading(String p) => _loading.contains(p);
   DomainError? listError(String p) => _listErrors[p];
   bool mutating(String id) => _mutating.contains(id);
@@ -111,6 +113,7 @@ final class UploadController extends ChangeNotifier {
     paused = false;
     sentBytes = totalBytes = 0;
     _jobs.clear();
+    _datasets.clear();
     _projectRefs.clear();
     _leases.clear();
     _loading.clear();
@@ -365,15 +368,19 @@ final class UploadController extends ChangeNotifier {
             onProgress: progress,
           );
     if (!_current(g)) return;
-    if (result case Failure<TrainingJob>(:final error)) {
+    if (result case Failure<Dataset>(:final error)) {
       this.error = error;
       if (error.code == 'signature_expired' ||
           error.code == 'dataset_restart_required') {
         _ticket = null;
       }
     } else {
-      final job = (result as Success<TrainingJob>).value;
-      _updateJob(job);
+      final dataset = (result as Success<Dataset>).value;
+      _datasets[dataset.projectId] = [
+        dataset,
+        ...datasetsFor(dataset.projectId).where((row) => row.id != dataset.id),
+      ];
+      if (dataset.job != null) _updateJob(dataset.job!);
       _ticket = null;
       final removed = await checkpoints.remove(state.userId);
       if (!_current(g)) return;
@@ -496,20 +503,27 @@ final class UploadController extends ChangeNotifier {
       _notify();
       return;
     }
-    if (result case Success<List<TrainingJob>>(:final value)) {
+    if (result case Success<List<Dataset>>(:final value)) {
+      _datasets[project] = List.unmodifiable(value);
+      final incoming = value
+          .where((row) => row.job != null)
+          .map((row) => row.job!)
+          .toList();
       final old = {for (final job in jobsFor(project)) job.id: job};
       _jobs[project] = [
-        for (final job in value)
+        for (final job in incoming)
           if (versions[job.id] != _versions[job.id] && old[job.id] != null)
             old[job.id]!
           else
             job,
       ];
-      for (final id in old.keys.where((id) => !value.any((j) => j.id == id))) {
+      for (final id in old.keys.where(
+        (id) => !incoming.any((j) => j.id == id),
+      )) {
         _leases.remove(id)?.release();
       }
       _reconcileWatches(project, g, previous: old);
-    } else if (result case Failure<List<TrainingJob>>(:final error)) {
+    } else if (result case Failure<List<Dataset>>(:final error)) {
       _listErrors[project] = error;
     }
     _notify();
@@ -521,9 +535,9 @@ final class UploadController extends ChangeNotifier {
     busy = true;
     _notify();
     try {
-      final result = await repository.get(id, g);
+      final result = await repository.getDataset(state.projectId, id, g);
       if (!_current(g)) return;
-      if (result case Success<TrainingJob>(:final value)
+      if (result case Success<Dataset>(:final value)
           when value.projectId == state.projectId) {
         final next = state.copy(
           jobId: value.id,
@@ -538,7 +552,7 @@ final class UploadController extends ChangeNotifier {
           error = (saved as Failure<void>).error;
         }
       } else {
-        error = result is Failure<TrainingJob>
+        error = result is Failure<Dataset>
             ? result.error
             : const DomainError('forbidden');
       }
@@ -584,27 +598,27 @@ final class UploadController extends ChangeNotifier {
     try {
       if (state?.jobId != null &&
           (state!.phase != DatasetUploadPhase.completed || onlyUploading)) {
-        final actual = await repository.get(state.jobId!, g);
+        final actual = await repository.getDataset(
+          state.projectId,
+          state.jobId!,
+          g,
+        );
         if (!_current(g)) return false;
-        if (actual case Failure<TrainingJob>(:final error)
+        if (actual case Failure<Dataset>(:final error)
             when error.code != 'not_found') {
           this.error = error;
           return false;
         }
-        if (actual case Success<TrainingJob>(:final value)) {
-          if (onlyUploading && value.status != JobStatus.uploading) {
-            _updateJob(value);
+        if (actual case Success<Dataset>(:final value)) {
+          if (onlyUploading && value.status != DatasetStatus.uploading) {
             error = const DomainError('job_state');
             return false;
           }
-          if (canCancelJob(value)) {
-            final cancelled = await repository.cancel(value.id, g);
-            if (!_current(g)) return false;
-            if (cancelled case Failure<TrainingJob>(:final error)) {
-              this.error = error;
-              return false;
-            }
-            _updateJob((cancelled as Success<TrainingJob>).value);
+          final removed = await repository.delete(value.id, g);
+          if (!_current(g)) return false;
+          if (removed case Failure<void>(:final error)) {
+            this.error = error;
+            return false;
           }
         }
       } else if (state != null && state.jobId == null) {
@@ -639,6 +653,95 @@ final class UploadController extends ChangeNotifier {
     } finally {
       if (_current(g)) {
         busy = false;
+        _notify();
+      }
+    }
+  }
+
+  /// Starts training for a ready dataset and reloads its authoritative row.
+  Future<void> startDataset(Dataset dataset) async {
+    final g = userGeneration;
+    if (!_current(g) || _mutating.contains(dataset.id)) return;
+    _mutating.add(dataset.id);
+    _notify();
+    try {
+      error = null;
+      final result = await repository.startTraining(dataset.id, g);
+      if (!_current(g)) return;
+      if (result case Failure<TrainingJob>(:final error)) {
+        this.error = error;
+        return;
+      }
+      final job = (result as Success<TrainingJob>).value;
+      if (job.projectId != dataset.projectId) {
+        error = const DomainError('protocol');
+        return;
+      }
+      final rows = datasetsFor(dataset.projectId);
+      if (!rows.any((row) => row.id == dataset.id)) return;
+      _projectEpoch.update(dataset.projectId, (v) => v + 1, ifAbsent: () => 1);
+      _datasets[dataset.projectId] = List.unmodifiable([
+        for (final row in rows) row.id == dataset.id ? row.withJob(job) : row,
+      ]);
+      _updateJob(job);
+      _resumeWatch(job, g);
+      await refresh(dataset.projectId);
+    } finally {
+      if (_current(g)) {
+        _mutating.remove(dataset.id);
+        _notify();
+      }
+    }
+  }
+
+  /// Deletes a dataset without a job, preserving it if the request fails.
+  Future<void> deleteDataset(Dataset dataset) async {
+    final g = userGeneration;
+    if (!_current(g) || _mutating.contains(dataset.id)) return;
+    _mutating.add(dataset.id);
+    _notify();
+    try {
+      if (checkpoint?.jobId == dataset.id) {
+        pause();
+        await _operation;
+        if (!_current(g)) return;
+      }
+      error = null;
+      final result = await repository.delete(dataset.id, g);
+      if (!_current(g)) return;
+      if (result case Failure<void>(:final error)) {
+        this.error = error;
+        return;
+      }
+      _projectEpoch.update(dataset.projectId, (v) => v + 1, ifAbsent: () => 1);
+      _datasets[dataset.projectId] = datasetsFor(dataset.projectId)
+          .where((row) => row.id != dataset.id)
+          .toList();
+      if (checkpoint?.jobId == dataset.id && userId != null) {
+        final removed = await checkpoints.remove(userId!);
+        if (!_current(g)) return;
+        if (removed case Failure<void>(:final error)) {
+          this.error = error;
+          return;
+        }
+        final previousDraft = draft;
+        checkpoint = null;
+        _ticket = null;
+        draft = null;
+        targetProjectId = null;
+        paused = false;
+        if (previousDraft != null) {
+          for (final image in previousDraft.files) {
+            final released = await sources.release(image.source);
+            if (released case Failure<void>(error: final releaseError)) {
+              error = releaseError;
+            }
+          }
+        }
+      }
+    } finally {
+      if (_current(g)) {
+        _mutating.remove(dataset.id);
         _notify();
       }
     }
@@ -681,12 +784,21 @@ final class UploadController extends ChangeNotifier {
       _downloads[job.id]?.cancel();
       await _downloadTasks[job.id];
       if (!_current(g)) return;
-      final result = await MutateJob(repository).delete(job, g);
+      final rows = datasetsFor(job.projectId)
+          .where((row) => row.job?.id == job.id);
+      if (rows.isEmpty) {
+        error = const DomainError('job_state');
+        return;
+      }
+      final result = await repository.delete(rows.first.id, g);
       if (!_current(g)) return;
       if (result is Success<void>) {
         _projectEpoch.update(job.projectId, (v) => v + 1, ifAbsent: () => 1);
         _jobs[job.projectId] = jobsFor(job.projectId)
             .where((j) => j.id != job.id)
+            .toList();
+        _datasets[job.projectId] = datasetsFor(job.projectId)
+            .where((row) => row.job?.id != job.id)
             .toList();
         _leases.remove(job.id)?.release();
         final output = _localOutputs.remove(job.id);

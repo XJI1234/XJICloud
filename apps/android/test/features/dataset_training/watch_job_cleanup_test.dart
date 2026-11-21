@@ -32,6 +32,19 @@ TrainingJob full({
   updatedAt: updatedAt ?? DateTime.utc(2026),
 );
 
+/// 将训练任务放入对应的数据集列表行。
+Dataset datasetForJob(TrainingJob job) => Dataset(
+  id: job.id,
+  projectId: job.projectId,
+  name: job.name,
+  status: DatasetStatus.ready,
+  imageCount: 2,
+  sizeBytes: 2,
+  createdAt: job.createdAt,
+  updatedAt: job.updatedAt,
+  job: job,
+);
+
 class CleanupJobs implements TrainingJobRepository {
   CleanupJobs(this.job);
   TrainingJob job;
@@ -58,16 +71,25 @@ class CleanupJobs implements TrainingJobRepository {
     int generation,
   ) async => const Failure(DomainError('unsupported'));
   @override
-  Future<Result<TrainingJob>> complete(
+  Future<Result<Dataset>> complete(
     String projectId,
     String jobId,
     int generation,
   ) async => const Failure(DomainError('unsupported'));
   @override
-  Future<Result<List<TrainingJob>>> list(
+  Future<Result<List<Dataset>>> list(String projectId, int generation) async =>
+      Success([datasetForJob(job)]);
+  @override
+  Future<Result<Dataset>> getDataset(
     String projectId,
+    String datasetId,
     int generation,
-  ) async => Success([job]);
+  ) async => const Failure(DomainError('unsupported'));
+  @override
+  Future<Result<TrainingJob>> startTraining(
+    String datasetId,
+    int generation,
+  ) async => const Failure(DomainError('unsupported'));
   @override
   Future<Result<TrainingJob>> cancel(String jobId, int generation) async =>
       const Failure(DomainError('unsupported'));

@@ -91,7 +91,7 @@ void main() {
     expect(transport.sent!.headers['Authorization'], 'Bearer secret');
   });
   test(
-    'GET list maps real DTO and rejects wrong project instead of empty success',
+    'GET dataset list preserves job summary and rejects wrong project',
     () async {
       final s = SessionCoordinator(MemoryStore());
       await s.activate(session());
@@ -102,14 +102,16 @@ void main() {
                 'id': id,
                 'projectId': id,
                 'name': 'scan',
-                'status': 'FAILED',
-                'progress': 25,
-                'stage': 'training',
-                'message': 'failed',
-                'downloadUrl': null,
-                'errorMessage': 'worker error',
+                'status': 'READY',
+                'imageCount': 2,
+                'sizeBytes': 42,
                 'createdAt': '2026-10-19T00:00:00Z',
                 'updatedAt': '2026-10-19T01:00:00Z',
+                'job': {
+                  ...jobJson(),
+                  'status': 'FAILED',
+                  'errorMessage': 'worker error',
+                },
               },
             ],
           api = ApiClient(
@@ -121,7 +123,9 @@ void main() {
       final repo = HttpTrainingJobRepository(api),
           result = await repo.list(id, s.generation);
       expect(result, isA<Success>());
-      expect((result as Success).value.single.errorMessage, 'worker error');
+      final dynamic rows = (result as Success).value;
+      expect(rows.single.job.errorMessage, 'worker error');
+      expect(transport.sent!.uri.path, '/api/v1/projects/$id/datasets');
       final wrong = await repo.list(
         '22222222-2222-2222-2222-222222222222',
         s.generation,
@@ -159,7 +163,7 @@ void main() {
     expect(job.cancellationPending, isFalse);
     expect(job.cleanupPending, isFalse);
   });
-  test('get, cancel, complete and list all map the cloud fields', () async {
+  test('get, cancel and dataset list preserve job cloud fields', () async {
     final s = SessionCoordinator(MemoryStore());
     await s.activate(session());
     addTearDown(s.dispose);
@@ -174,13 +178,25 @@ void main() {
     for (final result in [
       await repo.get(id, s.generation),
       await repo.cancel(id, s.generation),
-      await repo.complete(id, id, s.generation),
     ]) {
       assertCloudFields((result as Success<TrainingJob>).value);
     }
-    transport.data = [jobJson()];
+    transport.data = [
+      {
+        'id': id,
+        'projectId': id,
+        'name': 'scan',
+        'status': 'READY',
+        'imageCount': 2,
+        'sizeBytes': 42,
+        'createdAt': '2026-10-19T00:00:00Z',
+        'updatedAt': '2026-10-19T01:00:00Z',
+        'job': jobJson(),
+      },
+    ];
     final listed = await repo.list(id, s.generation);
-    assertCloudFields((listed as Success<List<TrainingJob>>).value.single);
+    final dynamic rows = (listed as Success).value;
+    assertCloudFields(rows.single.job as TrainingJob);
   });
   test(
     'a wrong cloud field type is a protocol failure, not a fake default',

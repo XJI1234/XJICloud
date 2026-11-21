@@ -40,6 +40,44 @@ abstract final class JobMapper {
     return parsed;
   }
 
+  /// Maps a dataset row while preserving its optional training job.
+  static Dataset dataset(Object? data) {
+    if (data is! Map<String, dynamic> ||
+        data['id'] is! String ||
+        !validId(data['id']) ||
+        data['projectId'] is! String ||
+        !validId(data['projectId']) ||
+        data['imageCount'] is! int ||
+        data['sizeBytes'] is! int ||
+        data['imageCount'] < 0 ||
+        data['sizeBytes'] < 0) {
+      throw const FormatException('dataset');
+    }
+    final created = DateTime.tryParse(text(data['createdAt']));
+    final updated = DateTime.tryParse(text(data['updatedAt']));
+    final status = switch (data['status']) {
+      'UPLOADING' => DatasetStatus.uploading,
+      'READY' => DatasetStatus.ready,
+      _ => throw const FormatException('dataset status'),
+    };
+    if (created == null || updated == null) throw const FormatException('time');
+    final jobValue = data['job'] == null ? null : job(data['job']);
+    if (jobValue != null && jobValue.projectId != data['projectId']) {
+      throw const FormatException('owner');
+    }
+    return Dataset(
+      id: data['id'],
+      projectId: data['projectId'],
+      name: text(data['name']),
+      status: status,
+      imageCount: data['imageCount'],
+      sizeBytes: data['sizeBytes'],
+      createdAt: created,
+      updatedAt: updated,
+      job: jobValue,
+    );
+  }
+
   static TrainingJob job(Object? data) {
     if (data is! Map<String, dynamic> ||
         data['id'] is! String ||
@@ -116,8 +154,8 @@ abstract final class JobMapper {
 
   static DatasetTicket ticket(Object? data) {
     if (data is! Map<String, dynamic> ||
-        data['jobId'] is! String ||
-        !validId(data['jobId']) ||
+        data['datasetId'] is! String ||
+        !validId(data['datasetId']) ||
         data['uploads'] is! List) {
       throw const FormatException('ticket');
     }
@@ -159,6 +197,6 @@ abstract final class JobMapper {
     if (!uploads.containsKey('manifest.json')) {
       throw const FormatException('manifest');
     }
-    return DatasetTicket(data['jobId'], uploads, expires);
+    return DatasetTicket(data['datasetId'], uploads, expires);
   }
 }

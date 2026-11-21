@@ -8,6 +8,41 @@ enum JobStatus {
   cancelled,
 }
 
+enum DatasetStatus { uploading, ready }
+
+/// Project-scoped upload and its optional training job.
+final class Dataset {
+  const Dataset({
+    required this.id,
+    required this.projectId,
+    required this.name,
+    required this.status,
+    required this.imageCount,
+    required this.sizeBytes,
+    required this.createdAt,
+    required this.updatedAt,
+    this.job,
+  });
+  final String id, projectId, name;
+  final DatasetStatus status;
+  final int imageCount, sizeBytes;
+  final DateTime createdAt, updatedAt;
+  final TrainingJob? job;
+
+  /// Returns the same dataset with a freshly accepted training job.
+  Dataset withJob(TrainingJob value) => Dataset(
+    id: id,
+    projectId: projectId,
+    name: name,
+    status: status,
+    imageCount: imageCount,
+    sizeBytes: sizeBytes,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    job: value,
+  );
+}
+
 final class TrainingJob {
   const TrainingJob({
     required this.id,

@@ -25,13 +25,14 @@
 | Identity | POST `/auth/register` | `{username,password,displayName?,captchaKey,captchaCode}` |
 | Project | GET/POST `/projects` | 列表；创建 `{name,description}` |
 | Project | PATCH/DELETE `/projects/{projectId}` | 改名/描述；删除 |
-| Dataset | POST `/projects/{projectId}/datasets` | `{name,files:[{archivedName,originalName,contentType,sizeBytes}]}` → `jobId,manifestUploadUrl,uploads[]` |
+| Dataset | POST `/projects/{projectId}/datasets` | `{name,files:[{archivedName,originalName,contentType,sizeBytes}]}` → `datasetId,manifestUploadUrl,uploads[]` |
 | Dataset | PUT `<uploads[].uploadUrl>` | 对应 MIME 原始图片；OSS，不是后端 multipart |
 | Dataset | PUT `<manifestUploadUrl>` | `application/json`，manifest v1；uploads 中也含 manifest，去重只传一次 |
-| Dataset | POST `/projects/{projectId}/datasets/{jobId}/complete` | 仅全部 PUT 成功后调用；返回 JobResponse |
-| Training | GET `/projects/{projectId}/jobs`、GET `/jobs/{jobId}` | 项目任务列表 / 当前快照 |
+| Dataset | POST `/datasets/{datasetId}/complete` | 全部 PUT 成功后调用；返回 READY 数据集，不触发训练 |
+| Dataset | GET `/projects/{projectId}/datasets`、DELETE `/datasets/{datasetId}` | 数据集列表 / 删除数据集及云端对象 |
+| Training | POST `/datasets/{datasetId}/training`、GET `/jobs/{jobId}` | 显式开始或重新训练 / 当前任务快照 |
 | Training | GET `/jobs/{jobId}/events` | 带 Bearer 的 `text/event-stream`，event=progress，data JSON |
-| Training | POST `/jobs/{jobId}/cancel`、DELETE `/jobs/{jobId}` | 取消 / 终态删除；没有用户 retry 接口 |
+| Training | POST `/jobs/{jobId}/cancel` | 停止训练，数据集保留 |
 | Model | GET `/projects/{projectId}/models` | ModelResponse 数组 |
 | Model | POST `/projects/{projectId}/models/upload-sessions` | `{fileName,sizeBytes}` → `sessionId,chunkSizeBytes,receivedBytes,sizeBytes` |
 | Model | GET `/models/upload-sessions/{sessionId}` | 查询已收字节，用服务端位置恢复，不靠本地进度猜测 |
@@ -68,12 +69,12 @@ Manifest：`{version:1,imageCount:N,files:[{archivedName,originalName,contentTyp
 
 ### 图片数据集
 
-1. 上传前保存 userId/projectId/jobId、manifest、每图成功状态与来源授权。签名 URL 仅保留本进程内存，不写普通偏好或日志。
+1. 上传前保存 userId/projectId/数据集 ID、manifest、每图成功状态与来源授权。签名 URL 仅保留本进程内存，不写普通偏好或日志。
 2. 切后台取消当前 PUT，保留“已确认成功”的图片；当前未确认项返回前台从文件头重传同一对象。未带分片协议，不能声称单张图片按字节续传。
-3. 回前台先 GET job。QUEUED/RUNNING/COMPLETED 进入任务跟踪，不重做 complete；UPLOADING 且 URL 和文件仍有效则继续未确认项，最后才 complete。
-4. OSS 403/过期、来源授权丢失或进程重启后 URL 不在内存：说明原因，用户确认取消旧 UPLOADING job 后创建新任务重传。没有刷新 URL/列 OSS 对象的用户 API，不能承诺断电恢复；保留能重新选取的 manifest 草稿。
+3. 回前台查询工程数据集列表，按 ID 查找数据集。READY 视为上传完成，不重做 complete；UPLOADING 且 URL 和文件仍有效则继续未确认项，最后才 complete。
+4. OSS 403/过期、来源授权丢失或进程重启后 URL 不在内存：说明原因，用户确认删除旧 UPLOADING 数据集后创建新数据集重传。没有刷新 URL/列 OSS 对象的用户 API，不能承诺断电恢复；保留能重新选取的 manifest 草稿。
 5. `completeDataset` 仅接受 UPLOADING，**不是幂等**。超时先查询状态；若仍 UPLOADING，受控重试前确保本地所有 PUT 成功。若重试被状态拒绝，再查快照确认实际结果，不盲目重试或生成另一个 job。
-6. 创建 dataset 的 POST 也无 idempotency key。创建响应丢失时刷新工程 jobs，呈现候选任务供用户核对，不靠名称推断身份并自动重复创建。
+6. 创建 dataset 的 POST 无 idempotency key。创建响应丢失时刷新工程数据集，呈现候选供用户核对，不靠名称推断身份并自动重复创建。
 
 ### 模型分片
 

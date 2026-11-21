@@ -43,6 +43,8 @@ flutter build apk --debug --target-platform android-arm64 -t lib/main_probe.dart
 
 工程规则继续遵循 [TEAM_ENGINEERING](../../docs/TEAM_ENGINEERING.md)。Web2 是功能与视觉参考，禁止改动已弃用的 `apps/web`；本次不改后端、管理端、Spark 或 Rust。
 
+数据集上传完成后只显示就绪；用户显式开始训练。数据集列表与删除使用新接口；上传完成响应丢失时查询数据集 READY 状态，不自动重复提交。设备及真实 OSS/ECI 端到端验收仍需单独执行。
+
 ## 首版范围
 
 - 登录、注册、验证码、会话到期处理。

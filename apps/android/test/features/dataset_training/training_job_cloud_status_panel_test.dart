@@ -18,14 +18,25 @@ import 'package:xjicloud_mobile/shared/l10n/app_localizations.dart';
 import '../identity/session_policy_test.dart' show MemoryStore, session;
 import 'submit_dataset_test.dart' show Journal, Storage, Sources;
 
+/// 将训练任务放入对应的数据集列表行。
+Dataset datasetForJob(TrainingJob job) => Dataset(
+  id: job.id,
+  projectId: job.projectId,
+  name: job.name,
+  status: DatasetStatus.ready,
+  imageCount: 2,
+  sizeBytes: 2,
+  createdAt: job.createdAt,
+  updatedAt: job.updatedAt,
+  job: job,
+);
+
 class PanelJobs implements TrainingJobRepository {
   PanelJobs(this.jobs);
   final List<TrainingJob> jobs;
   @override
-  Future<Result<List<TrainingJob>>> list(
-    String projectId,
-    int generation,
-  ) async => Success(jobs);
+  Future<Result<List<Dataset>>> list(String projectId, int generation) async =>
+      Success(jobs.map(datasetForJob).toList());
   @override
   Future<Result<TrainingJob>> get(String jobId, int generation) async =>
       Success(jobs.firstWhere((job) => job.id == jobId));
@@ -37,9 +48,20 @@ class PanelJobs implements TrainingJobRepository {
     int generation,
   ) async => const Failure(DomainError('unsupported'));
   @override
-  Future<Result<TrainingJob>> complete(
+  Future<Result<Dataset>> complete(
     String projectId,
     String jobId,
+    int generation,
+  ) async => const Failure(DomainError('unsupported'));
+  @override
+  Future<Result<Dataset>> getDataset(
+    String projectId,
+    String datasetId,
+    int generation,
+  ) async => const Failure(DomainError('unsupported'));
+  @override
+  Future<Result<TrainingJob>> startTraining(
+    String datasetId,
     int generation,
   ) async => const Failure(DomainError('unsupported'));
   @override
@@ -175,7 +197,7 @@ void main() {
       expect(find.text('Compute task running'), findsOneWidget);
       expect(find.text('Status reason: provider quota'), findsOneWidget);
       expect(find.text('Cancel job'), findsNothing);
-      expect(find.text('Delete job record'), findsNothing);
+      expect(find.text('Delete dataset'), findsNothing);
       expect(find.text('Download training output'), findsNothing);
       await disposePanel(tester, panel);
     },
@@ -202,7 +224,7 @@ void main() {
       expect(find.text('算力任务失败'), findsOneWidget);
       expect(find.text('状态原因：提供方配额不足'), findsOneWidget);
       expect(find.text('取消任务'), findsNothing);
-      expect(find.text('删除任务记录'), findsNothing);
+      expect(find.text('删除数据集'), findsNothing);
       await disposePanel(tester, panel);
     },
   );
@@ -219,7 +241,7 @@ void main() {
     expect(find.text('Cleaning up cloud resources'), findsNothing);
     expect(find.text('Cancellation in progress'), findsNothing);
     expect(find.text('Cancel job'), findsOneWidget);
-    expect(find.text('Delete job record'), findsNothing);
+    expect(find.text('Delete dataset'), findsNothing);
     await disposePanel(tester, panel);
   });
   testWidgets(
@@ -231,7 +253,7 @@ void main() {
         withOutputs: true,
       );
       expect(find.text('Completed'), findsOneWidget);
-      expect(find.text('Delete job record'), findsOneWidget);
+      expect(find.text('Delete dataset'), findsOneWidget);
       expect(find.text('Cancel job'), findsNothing);
       expect(find.text('Download training output'), findsOneWidget);
       await disposePanel(tester, panel);
@@ -246,7 +268,7 @@ void main() {
       withOutputs: true,
     );
     expect(find.text('Cleaning up cloud resources'), findsOneWidget);
-    expect(find.text('Delete job record'), findsNothing);
+    expect(find.text('Delete dataset'), findsNothing);
     expect(find.text('Download training output'), findsOneWidget);
     await disposePanel(tester, panel);
   });
@@ -270,7 +292,7 @@ void main() {
     expect(find.text('Cleaning up cloud resources'), findsOneWidget);
     expect(find.text('Status reason: evicted'), findsOneWidget);
     expect(find.text('Cancel job'), findsNothing);
-    expect(find.text('Delete job record'), findsNothing);
+    expect(find.text('Delete dataset'), findsNothing);
     await disposePanel(tester, panel);
   });
   testWidgets('unknown cloud status shows no cloud status row', (tester) async {

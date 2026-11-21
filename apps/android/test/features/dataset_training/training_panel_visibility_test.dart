@@ -12,11 +12,12 @@ import 'package:xjicloud_mobile/shared/domain/result.dart';
 import '../identity/session_policy_test.dart' show MemoryStore, session;
 import 'job_policy_test.dart' show Events;
 import 'submit_dataset_test.dart' show Jobs, Journal, Storage, Sources;
+import 'training_job_cloud_status_panel_test.dart' show datasetForJob;
 
 class _CountedJobs extends Jobs {
   int lists = 0;
   @override
-  Future<Result<List<TrainingJob>>> list(String project, int generation) {
+  Future<Result<List<Dataset>>> list(String project, int generation) {
     lists++;
     return super.list(project, generation);
   }
@@ -44,9 +45,9 @@ class _CloudJobs extends Jobs {
   }
 
   @override
-  Future<Result<List<TrainingJob>>> list(String project, int generation) async {
+  Future<Result<List<Dataset>>> list(String project, int generation) async {
     lists++;
-    return Success([value]);
+    return Success([datasetForJob(value)]);
   }
 }
 
@@ -165,7 +166,10 @@ void main() {
     (tester) async {
       final sessions = SessionCoordinator(MemoryStore());
       await sessions.activate(session());
-      final repo = _CountedJobs(), events = _CountedEvents();
+      final repo = _CountedJobs()
+        ..datasetStatus = DatasetStatus.ready
+        ..status = JobStatus.queued;
+      final events = _CountedEvents();
       final c = UploadController(
         repo,
         Sources(),

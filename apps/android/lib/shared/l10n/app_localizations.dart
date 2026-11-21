@@ -137,8 +137,26 @@ abstract class AppLocalizations {
   /// No description provided for @uploadImages.
   ///
   /// In zh, this message translates to:
-  /// **'上传图片并训练'**
+  /// **'上传图片'**
   String get uploadImages;
+
+  /// No description provided for @datasetLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'数据集'**
+  String get datasetLabel;
+
+  /// No description provided for @datasetReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'就绪 · 未训练'**
+  String get datasetReady;
+
+  /// No description provided for @startTraining.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始训练'**
+  String get startTraining;
 
   /// No description provided for @uploadModel.
   ///
@@ -869,7 +887,7 @@ abstract class AppLocalizations {
   /// No description provided for @datasetName.
   ///
   /// In zh, this message translates to:
-  /// **'训练任务名称'**
+  /// **'数据集名称'**
   String get datasetName;
 
   /// No description provided for @datasetPreview.
@@ -893,37 +911,37 @@ abstract class AppLocalizations {
   /// No description provided for @datasetPaused.
   ///
   /// In zh, this message translates to:
-  /// **'本地上传已暂停；服务端状态仍以任务快照为准。'**
+  /// **'本地上传已暂停；服务端状态以数据集列表为准。'**
   String get datasetPaused;
 
   /// No description provided for @datasetResume.
   ///
   /// In zh, this message translates to:
-  /// **'查询任务并继续'**
+  /// **'查询数据集并继续'**
   String get datasetResume;
 
   /// No description provided for @datasetRestart.
   ///
   /// In zh, this message translates to:
-  /// **'取消旧任务并重新提交'**
+  /// **'删除旧数据集并重新提交'**
   String get datasetRestart;
 
   /// No description provided for @datasetRestartMessage.
   ///
   /// In zh, this message translates to:
-  /// **'签名无法补签。将先查询并取消仍在上传的旧任务，再用这些素材创建新任务并全部重传。若源文件已丢失，请重新选图。'**
+  /// **'签名无法补签。将先查询并删除仍在上传的旧数据集，再创建新数据集并全部重传。若源文件已丢失，请重新选图。'**
   String get datasetRestartMessage;
 
   /// No description provided for @datasetRestartRequired.
   ///
   /// In zh, this message translates to:
-  /// **'重启后签名不可恢复，或签名已过期。先查询任务；仍在上传时，确认取消旧任务再重新提交。'**
+  /// **'重启后签名不可恢复，或签名已过期。先查询数据集；仍在上传时，确认删除旧数据集再重新提交。'**
   String get datasetRestartRequired;
 
   /// No description provided for @datasetCreateUncertain.
   ///
   /// In zh, this message translates to:
-  /// **'创建响应不确定，未自动重试。请刷新任务列表，核对任务 ID、名称和创建时间，再明确选择此次任务。无法自动推断身份。'**
+  /// **'创建响应不确定，未自动重试。请刷新数据集列表，核对 ID、名称和创建时间后明确选择，无法自动推断身份。'**
   String get datasetCreateUncertain;
 
   /// No description provided for @datasetValidation.
@@ -941,7 +959,7 @@ abstract class AppLocalizations {
   /// No description provided for @datasetDiscardMessage.
   ///
   /// In zh, this message translates to:
-  /// **'停止本地发送，并查询和取消此次服务端任务。未提交素材将被清除。创建结果不确定时须先核对任务身份。'**
+  /// **'停止本地发送并删除此次服务端数据集。未提交素材将被清除。创建结果不确定时须先核对数据集身份。'**
   String get datasetDiscardMessage;
 
   /// No description provided for @datasetLeave.
@@ -953,37 +971,37 @@ abstract class AppLocalizations {
   /// No description provided for @datasetLeaveMessage.
   ///
   /// In zh, this message translates to:
-  /// **'素材与已确认上传项会保留。后台不会继续发送；返回后先查询任务再恢复。'**
+  /// **'素材与已确认上传项会保留。后台不会继续发送；返回后先查询数据集再恢复。'**
   String get datasetLeaveMessage;
 
   /// No description provided for @datasetConfirmCandidate.
   ///
   /// In zh, this message translates to:
-  /// **'确认为此次创建的任务'**
+  /// **'确认为此次创建的数据集'**
   String get datasetConfirmCandidate;
 
   /// No description provided for @datasetCandidateMessage.
   ///
   /// In zh, this message translates to:
-  /// **'请核对任务 ID、名称和创建时间。此操作仅关联记录；不会推断上传对象或恢复丢失的签名。'**
+  /// **'请核对数据集 ID、名称和创建时间。此操作仅关联记录；不会推断上传对象或恢复丢失的签名。'**
   String get datasetCandidateMessage;
 
   /// No description provided for @datasetNoCandidate.
   ///
   /// In zh, this message translates to:
-  /// **'已核对列表，未找到此次任务'**
+  /// **'已核对列表，未找到此次数据集'**
   String get datasetNoCandidate;
 
   /// No description provided for @datasetNoCandidateMessage.
   ///
   /// In zh, this message translates to:
-  /// **'仅在已核对完整任务列表并确认此次创建未成功时继续。将清除此创建意图并保留素材，随后可手动提交新任务。'**
+  /// **'仅在已核对完整数据集列表并确认创建未成功时继续。将清除此创建意图并保留素材，随后可手动提交新数据集。'**
   String get datasetNoCandidateMessage;
 
   /// No description provided for @datasetCompleteRetry.
   ///
   /// In zh, this message translates to:
-  /// **'核对后再次请求入队'**
+  /// **'核对后再次确认上传完成'**
   String get datasetCompleteRetry;
 
   /// No description provided for @datasetCompleteMessage.
@@ -995,13 +1013,13 @@ abstract class AppLocalizations {
   /// No description provided for @trainingJobs.
   ///
   /// In zh, this message translates to:
-  /// **'训练任务'**
+  /// **'数据集与训练'**
   String get trainingJobs;
 
   /// No description provided for @noTrainingJobs.
   ///
   /// In zh, this message translates to:
-  /// **'此工程还没有训练任务'**
+  /// **'此工程还没有数据集'**
   String get noTrainingJobs;
 
   /// No description provided for @jobId.
@@ -1025,13 +1043,13 @@ abstract class AppLocalizations {
   /// No description provided for @jobDelete.
   ///
   /// In zh, this message translates to:
-  /// **'删除任务记录'**
+  /// **'删除数据集'**
   String get jobDelete;
 
   /// No description provided for @jobDeleteMessage.
   ///
   /// In zh, this message translates to:
-  /// **'删除此终态任务记录及本地下载副本？'**
+  /// **'删除此数据集、关联训练记录及本地下载副本？'**
   String get jobDeleteMessage;
 
   /// No description provided for @jobStateError.

@@ -38,7 +38,7 @@ void main() {
     'manifest URL appears exactly once and inconsistent duplicate rejected',
     () {
       final payload = {
-        'jobId': id,
+        'datasetId': id,
         'manifestUploadUrl': 'https://oss.test/manifest',
         'uploads': [
           {

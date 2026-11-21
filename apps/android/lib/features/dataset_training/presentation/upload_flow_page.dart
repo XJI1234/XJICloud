@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../shared/l10n/app_localizations.dart';
 import '../../../shared/presentation/error_text.dart';
 import '../domain/upload_checkpoint_port.dart';
+import '../domain/training_job.dart';
 import 'upload_controller.dart';
 import 'training_job_panel.dart';
 
@@ -230,7 +231,7 @@ class _UploadFlowPageState extends State<UploadFlowPage> {
                         ],
                       ),
                       if (state.jobId == null)
-                        for (final job in c.jobsFor(widget.projectId))
+                        for (final job in c.datasetsFor(widget.projectId))
                           Card(
                             child: Padding(
                               padding: const EdgeInsets.all(12),
@@ -242,7 +243,11 @@ class _UploadFlowPageState extends State<UploadFlowPage> {
                                   Text(
                                     job.createdAt.toLocal().toIso8601String(),
                                   ),
-                                  Text(jobStatusText(l, job.status)),
+                                  Text(
+                                    job.status == DatasetStatus.ready
+                                        ? l.datasetReady
+                                        : l.jobUploading,
+                                  ),
                                   TextButton(
                                     onPressed: c.busy
                                         ? null
