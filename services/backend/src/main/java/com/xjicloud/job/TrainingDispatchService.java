@@ -103,7 +103,7 @@ public class TrainingDispatchService {
             job.setDispatchClaimActive(true); job.setDispatchClaimToken(token); job.setDispatchClaimedAt(now);
             job.setDispatchNextAttemptAt(null);
             save(job, now);
-            List<String> inputs = assets.findByJobIdOrderByFileNameAsc(id).stream().map(DatasetAsset::getOssKey).toList();
+            List<String> inputs = (job.getDatasetId() == null ? assets.findByJobIdOrderByFileNameAsc(id) : assets.findByDatasetIdOrderByFileNameAsc(job.getDatasetId())).stream().map(DatasetAsset::getOssKey).toList();
             return new DispatchClaim(id, job.getDispatchAttempt(), job.getClientRequestId(), token, inputs, output,
                     previousRequestSentAt);
         });

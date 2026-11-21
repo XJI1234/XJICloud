@@ -221,8 +221,8 @@ public class TrainingJobService {
     @Transactional
     public JobResponse retryJob(UUID jobId) {
         TrainingJob job = requireJobForUpdate(jobId);
-        if (job.getStatus() != JobStatus.FAILED && job.getStatus() != JobStatus.CANCELLED) {
-            throw new BusinessException("仅失败或已取消的任务可重试");
+        if (job.getStatus() != JobStatus.FAILED && job.getStatus() != JobStatus.CANCELLED && job.getStatus() != JobStatus.COMPLETED) {
+            throw new BusinessException("仅已完成、失败或已取消的任务可重试");
         }
         if (job.isEciCancellationPending()) {
             throw new BusinessException("ECI 实例取消尚未收敛，暂不能重试");
@@ -235,6 +235,7 @@ public class TrainingJobService {
         job.setStage("queued");
         job.setMessage("已重新入队");
         job.setErrorMessage(null);
+        job.setOutputDownloadUrl(null);
         job.setWorkerId(null);
         job.setDispatchAttempt(job.getDispatchAttempt() + 1);
         job.setClientRequestId(UUID.randomUUID().toString());
@@ -252,7 +253,7 @@ public class TrainingJobService {
         job.setEciCleanupConfirmed(false);
         job.setUpdatedAt(Instant.now());
         trainingJobRepository.save(job);
-        redisQueueService.enqueue(jobId);
+        afterCommit(() -> redisQueueService.enqueue(jobId));
         publishProgress(job);
         return toResponse(job);
     }
@@ -342,7 +343,7 @@ public class TrainingJobService {
         }
     }
 
-    private JobResponse toResponse(TrainingJob job) {
+    public JobResponse toResponse(TrainingJob job) {
         String downloadUrl = job.getOutputDownloadUrl();
         if (downloadUrl == null && job.getOutputOssKey() != null && job.getStatus() == JobStatus.COMPLETED) {
             downloadUrl = ossStorageService.presignGetUrl(job.getOutputOssKey());
@@ -350,6 +351,8 @@ public class TrainingJobService {
         return new JobResponse(
                 job.getId(),
                 job.getProjectId(),
+                job.getDatasetId(),
+                job.getName(),
                 job.getName(),
                 job.getStatus(),
                 job.getProgress(),

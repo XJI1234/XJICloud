@@ -182,6 +182,19 @@ public class OssStorageService {
         return presigned.url().toString();
     }
 
+    /** Builds project-scoped dataset storage keys. */
+    public String buildDatasetPrefix(UUID projectId, UUID datasetId) {
+        return "projects/" + projectId + "/datasets/" + datasetId + "/";
+    }
+
+    public String buildDatasetImageKey(UUID projectId, UUID datasetId, String archivedName) {
+        return buildDatasetPrefix(projectId, datasetId) + "images/" + archivedName;
+    }
+
+    public String buildOutputKey(UUID projectId, UUID datasetId, UUID jobId) {
+        return buildDatasetPrefix(projectId, datasetId) + "jobs/" + jobId + "/model.ply";
+    }
+
     public String buildDatasetPrefix(UUID jobId) {
         return "datasets/" + jobId + "/";
     }

@@ -25,9 +25,11 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class JobController {
 
     private final TrainingJobService trainingJobService;
+    private final DatasetService datasetService;
     private final JobProgressSseService jobProgressSseService;
 
-    public JobController(TrainingJobService trainingJobService, JobProgressSseService jobProgressSseService) {
+    public JobController(TrainingJobService trainingJobService, JobProgressSseService jobProgressSseService, DatasetService datasetService) {
+        this.datasetService = datasetService;
         this.trainingJobService = trainingJobService;
         this.jobProgressSseService = jobProgressSseService;
     }
@@ -38,7 +40,22 @@ public class JobController {
             @PathVariable UUID projectId,
             @Valid @RequestBody CreateDatasetRequest request
     ) {
-        return ApiResponse.ok(trainingJobService.createDataset(user, projectId, request));
+        return ApiResponse.ok(datasetService.create(user, projectId, request));
+    }
+
+    @GetMapping("/projects/{projectId}/datasets")
+    public ApiResponse<List<DatasetService.Row>> listDatasets(@AuthenticationPrincipal UserAccount user, @PathVariable UUID projectId) {
+        return ApiResponse.ok(datasetService.list(user, projectId));
+    }
+
+    @PostMapping("/datasets/{datasetId}/complete")
+    public ApiResponse<DatasetService.Row> completeUpload(@AuthenticationPrincipal UserAccount user, @PathVariable UUID datasetId) {
+        return ApiResponse.ok(datasetService.complete(user, datasetId));
+    }
+
+    @PostMapping("/datasets/{datasetId}/training")
+    public ApiResponse<JobResponse> startTraining(@AuthenticationPrincipal UserAccount user, @PathVariable UUID datasetId) {
+        return ApiResponse.ok(datasetService.start(user, datasetId));
     }
 
     @PostMapping("/projects/{projectId}/datasets/{jobId}/complete")

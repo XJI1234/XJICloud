@@ -16,6 +16,8 @@ public interface TrainingJobRepository extends JpaRepository<TrainingJob, UUID> 
     @Query("select job from TrainingJob job where job.id = :id")
     Optional<TrainingJob> findForUpdateById(@Param("id") UUID id);
 
+    Optional<TrainingJob> findByDatasetId(UUID datasetId);
+
     List<TrainingJob> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
     List<TrainingJob> findAllByOrderByCreatedAtDesc();

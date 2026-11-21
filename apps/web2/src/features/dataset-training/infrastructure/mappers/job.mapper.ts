@@ -1,8 +1,10 @@
-import type { DatasetUploadTicket, JobProgressEvent, JobStatus, TrainingJob } from '../../domain/entities/training-job.entity'
+import type { DatasetRow, DatasetUploadTicket, JobProgressEvent, JobStatus, TrainingJob } from '../../domain/entities/training-job.entity'
 
 export type JobResponseDto = {
   id?: string
   projectId?: string
+  datasetId?: string
+  datasetName?: string
   name?: string
   status?: JobStatus
   progress?: number
@@ -21,6 +23,7 @@ export type JobResponseDto = {
 
 export type CreateDatasetResponseDto = {
   jobId?: string
+  datasetId?: string
   manifestUploadUrl?: string
   uploads?: Array<{
     archivedName?: string
@@ -48,6 +51,7 @@ export function mapJobFromDto(dto: JobResponseDto): TrainingJob {
   return {
     id: dto.id ?? '',
     projectId: dto.projectId ?? '',
+    datasetId: dto.datasetId,
     name: dto.name ?? '',
     status: dto.status ?? 'PENDING',
     progress: dto.progress ?? 0,
@@ -65,9 +69,20 @@ export function mapJobFromDto(dto: JobResponseDto): TrainingJob {
   }
 }
 
+export type DatasetRowDto = {
+  id: string; projectId: string; name: string; status: 'UPLOADING' | 'READY'
+  imageCount: number; sizeBytes: number; createdAt: string; updatedAt?: string; job: JobResponseDto | null
+}
+
+/** Maps the API dataset row into the domain model. */
+export function mapDatasetRow(dto: DatasetRowDto): DatasetRow {
+  return { ...dto, updatedAt: dto.updatedAt ?? dto.createdAt, job: dto.job ? mapJobFromDto(dto.job) : null }
+}
+
 export function mapTicketFromDto(dto: CreateDatasetResponseDto): DatasetUploadTicket {
   return {
-    jobId: dto.jobId ?? '',
+    datasetId: dto.datasetId ?? '',
+    jobId: dto.jobId,
     manifestUploadUrl: dto.manifestUploadUrl ?? '',
     uploads: (dto.uploads ?? []).map((item) => ({
       archivedName: item.archivedName ?? '',

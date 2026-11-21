@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import i18n from '@/app/i18n'
 import type { Web2Container } from '@/app/container.types'
 import { createJobWatchHub } from '@/features/dataset-training/application/job-watch-hub'
-import type { TrainingJob } from '@/features/dataset-training/domain/entities/training-job.entity'
+import type { DatasetRow, TrainingJob } from '@/features/dataset-training/domain/entities/training-job.entity'
 import type { TrainingJobRepository } from '@/features/dataset-training/domain/repositories/training-job.repository'
 import { ok, type Result } from '@/shared/result'
 import { CONTAINER_KEY } from '@/shared/di'
@@ -30,6 +30,13 @@ function job(id: string, projectId: string): TrainingJob {
   }
 }
 
+// Wrap a training job in the dataset row shown to the user.
+function dataset(trainingJob: TrainingJob): DatasetRow {
+  return { id: 'dataset-' + trainingJob.id, projectId: trainingJob.projectId, name: trainingJob.name,
+    status: 'READY', imageCount: 1, sizeBytes: 1024, createdAt: trainingJob.createdAt,
+    updatedAt: trainingJob.updatedAt, job: trainingJob }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((resolvePromise) => {
@@ -46,18 +53,15 @@ async function flushPromises() {
 
 describe('TrainingJobPanel project loading', () => {
   it('does not replace the new project jobs with a late response from the old project', async () => {
-    const oldProjectResponse = deferred<Result<TrainingJob[]>>()
-    const newProjectResponse = deferred<Result<TrainingJob[]>>()
-    const listByProject = vi.fn((projectId: string) =>
+    const oldProjectResponse = deferred<Result<DatasetRow[]>>()
+    const newProjectResponse = deferred<Result<DatasetRow[]>>()
+    const listDatasets = vi.fn((projectId: string) =>
       projectId === 'project-old' ? oldProjectResponse.promise : newProjectResponse.promise,
     )
     const jobs = {
-      createDataset: async () => ok({ jobId: 'job-1', manifestUploadUrl: '', uploads: [] }),
-      completeDataset: async () => ok(job('job-1', 'project-old')),
-      listByProject,
+      listDatasets,
       getById: async () => ok(job('job-1', 'project-old')),
       cancel: async () => ok(job('job-1', 'project-old')),
-      delete: async () => ok(undefined),
     } as unknown as TrainingJobRepository
     const jobWatch = createJobWatchHub({
       jobs,
@@ -82,13 +86,13 @@ describe('TrainingJobPanel project loading', () => {
       projectId.value = 'project-new'
       await nextTick()
       await flushPromises()
-      newProjectResponse.resolve(ok([job('new-job', 'project-new')]))
+      newProjectResponse.resolve(ok([dataset(job('new-job', 'project-new'))]))
       await flushPromises()
-      oldProjectResponse.resolve(ok([job('old-job', 'project-old')]))
+      oldProjectResponse.resolve(ok([dataset(job('old-job', 'project-old'))]))
       await flushPromises()
 
-      expect(listByProject).toHaveBeenNthCalledWith(1, 'project-old')
-      expect(listByProject).toHaveBeenNthCalledWith(2, 'project-new')
+      expect(listDatasets).toHaveBeenNthCalledWith(1, 'project-old')
+      expect(listDatasets).toHaveBeenNthCalledWith(2, 'project-new')
       expect(jobWatch.jobs().map(({ id }) => id)).toEqual(['new-job'])
     } finally {
       app.unmount()
@@ -112,9 +116,7 @@ function lifecycleJob(
 
 async function mountPanelWithJob(trainingJob: TrainingJob) {
   const jobs = {
-    createDataset: async () => ok({ jobId: 'job-1', manifestUploadUrl: '', uploads: [] }),
-    completeDataset: async () => ok(trainingJob),
-    listByProject: async () => ok([trainingJob]),
+    listDatasets: async () => ok([dataset(trainingJob)]),
     getById: async () => ok(trainingJob),
     cancel: vi.fn(async () => ok({
       ...trainingJob,
@@ -122,7 +124,7 @@ async function mountPanelWithJob(trainingJob: TrainingJob) {
       cancellationPending: true,
       cleanupPending: true,
     })),
-    delete: vi.fn(async () => ok(undefined)),
+    deleteDataset: vi.fn(async () => ok(undefined)),
   } as unknown as TrainingJobRepository
   const jobWatch = createJobWatchHub({
     jobs,
@@ -145,12 +147,14 @@ async function mountPanelWithJob(trainingJob: TrainingJob) {
   return { app, root, jobs }
 }
 
-function jobActionButton(root: HTMLElement): HTMLButtonElement {
-  const button = root.querySelector('.training-job-item__header-actions button')
-  if (!(button instanceof HTMLButtonElement)) {
-    throw new Error('Training job action button was not rendered')
-  }
-  return button
+// Find the requested action in the row for this dataset.
+function jobActionButton(root: HTMLElement, action: 'cancel' | 'delete'): HTMLButtonElement {
+  const rows = [...root.querySelectorAll('article')].filter(row => row.querySelector('strong')?.textContent?.trim() === 'job-1')
+  expect(rows).toHaveLength(1)
+  const label = String(i18n.global.t(action === 'cancel' ? 'training.cancelRecord' : 'training.deleteRecord'))
+  const buttons = [...rows[0].querySelectorAll('button')].filter(button => button.textContent?.trim() === label)
+  expect(buttons).toHaveLength(1)
+  return buttons[0]
 }
 
 describe('TrainingJobPanel cleanup presentation', () => {
@@ -162,7 +166,7 @@ describe('TrainingJobPanel cleanup presentation', () => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
 
       try {
-        const button = jobActionButton(root)
+        const button = jobActionButton(root, 'cancel')
         expect(button.disabled).toBe(false)
         expect(button.textContent?.trim()).toBe(String(i18n.global.t('training.cancelRecord')))
         expect(root.textContent).not.toContain(String(i18n.global.t('training.cleanupPending')))
@@ -194,7 +198,7 @@ describe('TrainingJobPanel cleanup presentation', () => {
     const { app, root } = await mountPanelWithJob(lifecycleJob(status, lifecycle))
 
     try {
-      expect(jobActionButton(root).disabled).toBe(true)
+      expect(jobActionButton(root, 'delete').disabled).toBe(true)
       expect(root.textContent).toContain(String(i18n.global.t(visibleMessage)))
     } finally {
       app.unmount()
@@ -216,16 +220,16 @@ describe('TrainingJobPanel mutation ownership', () => {
       const staleJob = { ...oldJob, status: 'CANCELLED' as const, cleanupPending: true }
       const cancelResponse = deferred<Result<TrainingJob>>()
       const deleteResponse = deferred<Result<void>>()
-      const listByProject = vi.fn<TrainingJobRepository['listByProject']>()
-        .mockResolvedValueOnce(ok([oldJob]))
-        .mockResolvedValue(ok([staleJob]))
+      const listDatasets = vi.fn<NonNullable<TrainingJobRepository['listDatasets']>>()
+        .mockResolvedValueOnce(ok([dataset(oldJob)]))
+        .mockResolvedValue(ok([dataset(staleJob)]))
       const cancel = vi.fn<TrainingJobRepository['cancel']>(() => cancelResponse.promise)
-      const deleteJob = vi.fn<TrainingJobRepository['delete']>(() => deleteResponse.promise)
+      const deleteDataset = vi.fn<NonNullable<TrainingJobRepository['deleteDataset']>>(() => deleteResponse.promise)
       const jobs = {
-        listByProject,
+        listDatasets,
         getById: async () => ok(staleJob),
         cancel,
-        delete: deleteJob,
+        deleteDataset,
       } as unknown as TrainingJobRepository
       const unsubscribe = vi.fn()
       const subscribe = vi.fn(() => unsubscribe)
@@ -241,9 +245,9 @@ describe('TrainingJobPanel mutation ownership', () => {
 
       try {
         await flushPromises()
-        jobActionButton(root).click()
+        jobActionButton(root, action).click()
         await flushPromises()
-        expect(action === 'cancel' ? cancel : deleteJob).toHaveBeenCalledWith('job-1')
+        expect(action === 'cancel' ? cancel : deleteDataset).toHaveBeenCalledWith(action === 'cancel' ? 'job-1' : 'dataset-job-1')
 
         app.unmount()
         mounted = false
@@ -257,7 +261,7 @@ describe('TrainingJobPanel mutation ownership', () => {
         await flushPromises()
 
         expect(jobWatch.jobs()).toEqual([nextProjectJob])
-        expect(listByProject).toHaveBeenCalledTimes(1)
+        expect(listDatasets).toHaveBeenCalledTimes(1)
         expect(subscribe).toHaveBeenCalledTimes(subscriptionsAfterUnmount)
       } finally {
         confirm.mockRestore()

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ok } from '@/shared/result'
-import type { DatasetArchive, DatasetUploadTicket, TrainingJob } from '../../domain/entities/training-job.entity'
+import type { DatasetArchive, TrainingJob } from '../../domain/entities/training-job.entity'
 import type { ObjectStoragePort } from '../../domain/repositories/object-storage.port'
 import type { TrainingJobRepository } from '../../domain/repositories/training-job.repository'
 import { submitDatasetUseCase } from './submit-dataset.usecase'
@@ -37,63 +37,55 @@ function job(status: TrainingJob['status'] = 'QUEUED'): TrainingJob {
 }
 
 describe('submit dataset', () => {
-  it('passes cancellation to OSS and never uploads manifest or completes afterwards', async () => {
+  it('aborts the current upload before deleting the dataset and does not complete it', async () => {
     const owner = new AbortController()
-    const cancel = vi.fn(async () => ok(job('CANCELLED')))
-    const completeDataset = vi.fn()
-    const jobs = { createDataset: async () => ok({ jobId: 'j', manifestUploadUrl: 'manifest', uploads: [{ archivedName: '0001.jpg', uploadUrl: 'image' }] }), cancel, completeDataset } as unknown as TrainingJobRepository
+    const deleteDataset = vi.fn(async () => { expect(owner.signal.aborted).toBe(true); return ok(undefined) })
+    const completeUpload = vi.fn()
+    const jobs = { createDataset: async () => ok({ datasetId: 'd', manifestUploadUrl: 'manifest', uploads: [{ archivedName: '0001.jpg', uploadUrl: 'image' }] }), deleteDataset, completeUpload } as unknown as TrainingJobRepository
     const put = vi.fn(async (_url, _blob, _type, _progress, signal) => { expect(signal).toBe(owner.signal); owner.abort() })
     const [error] = await submitDatasetUseCase({ jobs, objectStorage: { put } }, { projectId: 'p', name: 'a', archive: archive(), signal: owner.signal })
     expect(error?.code).toBe('OPERATION_CANCELLED')
-    expect(error?.details?.jobId).toBe('j')
     expect(put).toHaveBeenCalledOnce()
-    expect(completeDataset).not.toHaveBeenCalled()
-    expect(cancel).toHaveBeenCalledWith('j')
+    expect(completeUpload).not.toHaveBeenCalled()
+    expect(deleteDataset).toHaveBeenCalledWith('d')
   })
-  it('uploads files and manifest then completes', async () => {
+
+  it('uploads images and manifest then completes without starting training', async () => {
     const puts: string[] = []
-    const ticket: DatasetUploadTicket = {
-      jobId: 'job-1',
+    const ticket = {
+      datasetId: 'dataset-1',
       manifestUploadUrl: 'http://oss/manifest',
       uploads: [
         { archivedName: '0001.jpg', ossKey: 'k1', uploadUrl: 'http://oss/1', contentType: 'image/jpeg' },
         { archivedName: 'manifest.json', ossKey: 'km', uploadUrl: 'http://oss/m', contentType: 'application/json' },
       ],
     }
-    const jobs: TrainingJobRepository = {
-      createDataset: async () => ok(ticket),
-      completeDataset: async () => ok(job('QUEUED')),
-      listByProject: async () => ok([]),
-      getById: async () => ok(job()),
-      cancel: async () => ok(job('CANCELLED')),
-      delete: async () => ok(undefined),
-    }
-    const objectStorage: ObjectStoragePort = {
-      async put(url) {
-        puts.push(url)
-      },
-    }
+    const completeUpload = vi.fn(async () => ok({ id: 'dataset-1', status: 'READY' }))
+    const startTraining = vi.fn()
+    const jobs = { createDataset: async () => ok(ticket), completeUpload, startTraining } as unknown as TrainingJobRepository
+    const objectStorage: ObjectStoragePort = { async put(url) { puts.push(url) } }
     const percents: number[] = []
-    const [error, result] = await submitDatasetUseCase(
+    const [error] = await submitDatasetUseCase(
       { jobs, objectStorage },
       { projectId: 'p1', name: 'ds', archive: archive(), onProgress: ({ percent }) => percents.push(percent) },
     )
     expect(error).toBeNull()
-    expect(result?.status).toBe('QUEUED')
+    expect(completeUpload).toHaveBeenCalledWith('dataset-1')
+    expect(startTraining).not.toHaveBeenCalled()
     expect(puts).toEqual(['http://oss/1', 'http://oss/m'])
     expect(percents.at(-1)).toBe(100)
   })
 
   it('fails when a presigned url is missing', async () => {
-    const jobs: TrainingJobRepository = {
+    const jobs = {
       createDataset: async () =>
-        ok({ jobId: 'job-1', manifestUploadUrl: '', uploads: [] }),
+        ok({ datasetId: 'dataset-1', manifestUploadUrl: '', uploads: [] }),
       completeDataset: async () => ok(job()),
       listByProject: async () => ok([]),
       getById: async () => ok(job()),
       cancel: async () => ok(job()),
       delete: async () => ok(undefined),
-    }
+    } as unknown as TrainingJobRepository
     const [error] = await submitDatasetUseCase(
       { jobs, objectStorage: { put: async () => undefined } },
       { projectId: 'p1', name: 'ds', archive: archive() },

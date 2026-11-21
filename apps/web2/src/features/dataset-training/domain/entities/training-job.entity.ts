@@ -10,6 +10,7 @@ export type JobStatus =
 export type TrainingJob = {
   id: string
   projectId: string
+  datasetId?: string
   name: string
   status: JobStatus
   progress: number
@@ -24,6 +25,18 @@ export type TrainingJob = {
   computeStatusReason?: string | null
   cancellationPending?: boolean
   cleanupPending?: boolean
+}
+
+export type DatasetRow = {
+  id: string
+  projectId: string
+  name: string
+  status: 'UPLOADING' | 'READY'
+  imageCount: number
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+  job: TrainingJob | null
 }
 
 export type JobProgressEvent = {
@@ -73,7 +86,8 @@ export type PresignedUpload = {
 }
 
 export type DatasetUploadTicket = {
-  jobId: string
+  jobId?: string
+  datasetId?: string
   manifestUploadUrl: string
   uploads: PresignedUpload[]
 }

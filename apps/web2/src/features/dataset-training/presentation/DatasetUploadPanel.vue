@@ -17,9 +17,10 @@ const props = defineProps<{
   projectId: string
 }>()
 
+const emit = defineEmits<{ changed: [] }>()
 const workspace = useProjectWorkspace()
 const stopWorkspace = workspace.subscribe(() => {
-  if (workspace.activeProjectId() !== props.projectId) { cancelUpload() }
+  if (workspace.activeProjectId() !== props.projectId) { leaveUpload() }
 })
 onBeforeUnmount(stopWorkspace)
 const training = useDatasetTraining()
@@ -31,14 +32,20 @@ const datasetName = ref('')
 const archive = ref<DatasetArchive | null>(null)
 const pending = ref(false)
 let uploadOwner: AbortController | null = null
+// Explicit cancellation also asks the server to delete the dataset.
 function cancelUpload() {
   uploadOwner?.abort()
+  wait.hide()
+}
+// Leaving interrupts the transfer but retains its uploading record.
+function leaveUpload() {
+  uploadOwner?.abort('leave-page')
   uploadOwner = null
   pending.value = false
   wait.hide()
 }
-onBeforeUnmount(cancelUpload)
-watch(() => props.projectId, cancelUpload)
+onBeforeUnmount(leaveUpload)
+watch(() => props.projectId, leaveUpload)
 const uploadProgress = ref(0)
 const { speedLabel, noteLoaded, resetSpeed } = useTransferSpeed()
 const wait = useWaitSession()
@@ -94,6 +101,7 @@ async function uploadArchive() {
       projectId: props.projectId,
       name: datasetName.value.trim() || defaultDatasetName(),
       archive: archive.value,
+      onCreated: () => emit('changed'),
       onProgress: (progress: { percent: number; loaded: number }) => {
         if (owner.signal.aborted || uploadOwner !== owner || hubGeneration !== training.watchHub.generation()) return
         uploadProgress.value = progress.percent
@@ -102,7 +110,12 @@ async function uploadArchive() {
         wait.showProgress(t('wait.uploading'), progress.percent, speedLabel.value, true)
       },
     })
-    if (owner.signal.aborted || uploadOwner !== owner) return
+    if (uploadOwner !== owner) return
+    if (owner.signal.aborted) {
+      if (error && error.code !== 'OPERATION_CANCELLED') errorMessage.value = t('dataset.deleteFailed', { reason: formatDomainError(t, error) })
+      emit('changed')
+      return
+    }
     if (hubGeneration !== training.watchHub.generation()) {
       uploadProgress.value = 0
       statusMessage.value = ''
@@ -116,10 +129,9 @@ async function uploadArchive() {
       wait.hide()
       return
     }
-    training.watchHub.upsert(job)
-    training.watchHub.watch(job.id)
+    emit('changed')
     uploadProgress.value = 100
-    statusMessage.value = t('dataset.jobSubmitted')
+    statusMessage.value = t('dataset.uploadComplete')
     archive.value = null
     wait.showDone(t('wait.done'), 100, speedLabel.value)
   } finally {

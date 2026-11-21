@@ -135,7 +135,7 @@ users 增加可空唯一 phone、email、organization、profile_completed_at。�
 
 ## 4. 训练流水线（图片 → 模型）
 
-用户侧「数据上传」主流程：上传**含有建模素材的图片文件夹**，浏览器端归档后直传 OSS，再入队由 GPU 算力容器处理。
+用户侧「数据上传」主流程：浏览器归档图片并直传 OSS；上传完成仅使数据集就绪，用户显式开始训练后才入队由 GPU 算力容器处理。
 
 **「归档打包」含义（重要）：**
 - **不是** zip/tar 压缩包
@@ -149,13 +149,15 @@ users 增加可空唯一 phone、email、organization、profile_completed_at。�
    → 生成 manifest.json（version/imageCount/files[]：archivedName、originalName、contentType、sizeBytes）
 
 2. POST /api/v1/projects/{id}/datasets
-   → 后端创建 TrainingJob(status=UPLOADING)，返回 presigned PUT URL 列表
+   → 后端创建 Dataset(status=UPLOADING) 和资产记录，返回 datasetId 与 presigned PUT URL 列表
 
 3. 浏览器直传 OSS（src/api/datasets.ts putToOss，XHR 进度）
-   → datasets/{jobId}/images/{archivedName} + datasets/{jobId}/manifest.json
+   → projects/{projectId}/datasets/{datasetId}/images/{archivedName} + manifest.json
 
-4. POST /api/v1/projects/{id}/datasets/{jobId}/complete
-   → status=QUEUED，RPUSH 写入 Redis 待派发队列 xjicloud:jobs
+4. POST /api/v1/datasets/{datasetId}/complete
+   → Dataset 变为 READY，不创建任务、不入队
+   → 用户点击开始训练后 POST /api/v1/datasets/{datasetId}/training
+   → 创建或重置同一 TrainingJob 为 QUEUED，写入 Redis 待派发队列 xjicloud:jobs
 
 5. 主 backend 的 TrainingDispatchScheduler 消费 Redis 并 POST eci-manager `/api/v1/eci/tasks`
    → 使用本 attempt 稳定的 `clientRequestId`、`storage.mode=keys` 和配置项 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 指向的已上传 3DGS 镜像
@@ -177,6 +179,8 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 调度责任留在主 backend：链路为用户上传 → Redis → 主 backend `TrainingDispatchScheduler` → eci-manager → ECI。真云 ECI OSS 预签名 URL 有效期须配置为至少 1440 分钟，以覆盖最长 21600 秒任务和余量。独立 3DGS 标准任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)，不改变上述应用派发链路。
 
 **与 PLY/SPZ 模型上传的区别：** 图片数据集走 OSS + 训练队列；PLY/SPZ 走 `/projects/{id}/models/upload` 存本地盘，供查看器加载，**不是**训练输入。
+
+当前阶段项目包含新数据集时拒绝删除项目，避免产生孤儿记录；数据集删除 API 和 OSS 清理尚未实现（Ticket 02）；web2 的取消上传和删除数据集请求可能失败，并会显示错误。页面离开或项目切换时中止 PUT 并保留 UPLOADING 记录。真实 OSS/ECI 端到端路径尚未验证；不得删除本机 H2 或云端对象来执行本阶段验证。
 
 **Job 状态枚举：** `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`
 
@@ -231,9 +235,12 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 | GET | `/models/{id}/versions` | 现有（id=`current`）+ 至多 1 条历史（id 为 UUID）。整数 `version` 仅内部修订号，产品文案不用 v1/v2。 |
 | GET | `/models/{id}/versions/{versionId}/file` | 下载该模型唯一历史快照（需用户 JWT；versionId 必须属于该模型） |
 | POST | `/models/{id}/versions/restore` | body `{ versionId }`：把快照暂存后剪枝历史，将当前 live 归档为唯一历史，再把快照拷回 live 并 bump version |
-| POST | `/projects/{id}/datasets` | 创建数据集任务 + presigned URLs |
-| POST | `/projects/{id}/datasets/{jobId}/complete` | 确认上传完成并入队 |
-| GET | `/projects/{id}/jobs` | 项目训练任务列表 |
+| POST | `/projects/{id}/datasets` | 创建上传中数据集并返回 presigned URLs |
+| GET | `/projects/{id}/datasets` | 数据集列表与可选训练任务摘要 |
+| POST | `/datasets/{datasetId}/complete` | 确认上传完成，不入队 |
+| POST | `/datasets/{datasetId}/training` | 显式开始或重新训练，复用任务记录 |
+| POST | `/projects/{id}/datasets/{jobId}/complete` | 旧客户端兼容接口，待后续阶段移除 |
+| GET | `/projects/{id}/jobs` | 旧客户端兼容接口，待后续阶段移除 |
 | GET | `/jobs/{id}` | 任务详情 |
 | GET | `/jobs/{id}/events` | **SSE** 进度（需 Authorization，前端用 fetch 流式读） |
 

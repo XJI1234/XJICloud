@@ -3,6 +3,7 @@ package com.xjicloud.project;
 import com.xjicloud.auth.UserAccount;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.job.DatasetAssetRepository;
+import com.xjicloud.job.DatasetRepository;
 import com.xjicloud.job.TrainingJob;
 import com.xjicloud.job.TrainingJobRepository;
 import com.xjicloud.model.LocalFileStoreService;
@@ -29,6 +30,7 @@ public class ProjectService {
     private final ViewerConfigRepository viewerConfigRepository;
     private final TrainingJobRepository trainingJobRepository;
     private final DatasetAssetRepository datasetAssetRepository;
+    private final DatasetRepository datasetRepository;
     private final LocalFileStoreService localFileStoreService;
     private final ModelUploadSessionService modelUploadSessionService;
 
@@ -38,6 +40,7 @@ public class ProjectService {
             ViewerConfigRepository viewerConfigRepository,
             TrainingJobRepository trainingJobRepository,
             DatasetAssetRepository datasetAssetRepository,
+            DatasetRepository datasetRepository,
             LocalFileStoreService localFileStoreService,
             ModelUploadSessionService modelUploadSessionService
     ) {
@@ -46,6 +49,7 @@ public class ProjectService {
         this.viewerConfigRepository = viewerConfigRepository;
         this.trainingJobRepository = trainingJobRepository;
         this.datasetAssetRepository = datasetAssetRepository;
+        this.datasetRepository = datasetRepository;
         this.localFileStoreService = localFileStoreService;
         this.modelUploadSessionService = modelUploadSessionService;
     }
@@ -92,7 +96,10 @@ public class ProjectService {
      */
     @Transactional
     public void deleteProject(UserAccount user, UUID projectId) {
-        Project project = requireOwnedProject(user, projectId);
+        Project project = requireOwnedProjectForUpdate(user, projectId);
+        if (datasetRepository.existsByProjectId(projectId)) {
+            throw new BusinessException("项目包含数据集，暂无法删除", HttpStatus.CONFLICT);
+        }
 
         List<ModelAsset> models = modelAssetRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
         for (ModelAsset model : models) {
@@ -124,6 +131,16 @@ public class ProjectService {
                 modelUploadSessionService.deleteSessionsForProject(user.getId(), project.getId());
             }
         });
+    }
+
+    /** Locks a project to serialize dataset creation with project deletion. */
+    public Project requireOwnedProjectForUpdate(UserAccount user, UUID projectId) {
+        Project project = projectRepository.findForUpdate(projectId)
+                .orElseThrow(() -> new BusinessException("项目不存在", HttpStatus.NOT_FOUND));
+        if (!project.getOwnerId().equals(user.getId())) {
+            throw new BusinessException("无权访问该项目", HttpStatus.FORBIDDEN);
+        }
+        return project;
     }
 
     public Project requireOwnedProject(UserAccount user, UUID projectId) {

@@ -17,7 +17,10 @@ export function useDatasetTraining() {
     archiveFolder: buildDatasetArchive,
     submit: (input: Parameters<typeof submitDatasetUseCase>[1]) =>
       submitDatasetUseCase({ jobs: container.jobs, objectStorage: container.objectStorage }, input),
-    list: (projectId: string) => container.jobs.listByProject(projectId),
+    list: (projectId: string) => container.jobs.listDatasets!(projectId),
+    startTraining: (datasetId: string) => container.jobs.startTraining!(datasetId),
+    deleteDataset: (datasetId: string) => container.jobs.deleteDataset!(datasetId),
+    cancelJob: (jobId: string) => container.jobs.cancel(jobId),
     cancelOrDelete: (job: Parameters<typeof cancelOrDeleteJobUseCase>[1]) =>
       cancelOrDeleteJobUseCase({ jobs: container.jobs }, job),
     watchHub: container.jobWatch,

@@ -16,8 +16,9 @@ public class DatasetAsset {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false)
     private UUID jobId;
+
+    private UUID datasetId;
 
     @Column(nullable = false, length = 256)
     private String fileName;
@@ -38,6 +39,10 @@ public class DatasetAsset {
     public void setId(UUID id) {
         this.id = id;
     }
+
+    public UUID getDatasetId() { return datasetId; }
+
+    public void setDatasetId(UUID datasetId) { this.datasetId = datasetId; }
 
     public UUID getJobId() {
         return jobId;

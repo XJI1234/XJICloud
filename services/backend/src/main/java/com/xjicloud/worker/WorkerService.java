@@ -143,7 +143,9 @@ public class WorkerService {
     private WorkerJobPayload buildPayload(UUID jobId) {
         TrainingJob job = trainingJobRepository.findById(jobId)
                 .orElseThrow(() -> new BusinessException("任务不存在", HttpStatus.NOT_FOUND));
-        List<WorkerImageItem> images = datasetAssetRepository.findByJobIdOrderByFileNameAsc(jobId).stream()
+        List<WorkerImageItem> images = (job.getDatasetId() == null
+                ? datasetAssetRepository.findByJobIdOrderByFileNameAsc(jobId)
+                : datasetAssetRepository.findByDatasetIdOrderByFileNameAsc(job.getDatasetId())).stream()
                 .map(this::toImageItem)
                 .toList();
         String outputKey = job.getOutputOssKey() != null

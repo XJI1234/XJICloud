@@ -7,6 +7,8 @@ import java.util.UUID;
 public record JobResponse(
         UUID id,
         UUID projectId,
+        UUID datasetId,
+        String datasetName,
         String name,
         JobStatus status,
         int progress,

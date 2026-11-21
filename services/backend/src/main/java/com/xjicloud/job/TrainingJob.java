@@ -19,6 +19,9 @@ public class TrainingJob {
     @Column(nullable = false)
     private UUID projectId;
 
+    @Column(unique = true)
+    private UUID datasetId;
+
     @Column(nullable = false)
     private UUID userId;
 
@@ -101,6 +104,10 @@ public class TrainingJob {
     public void setId(UUID id) {
         this.id = id;
     }
+
+    public UUID getDatasetId() { return datasetId; }
+
+    public void setDatasetId(UUID datasetId) { this.datasetId = datasetId; }
 
     public UUID getProjectId() {
         return projectId;
