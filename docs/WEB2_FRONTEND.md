@@ -170,7 +170,7 @@ HTTP 客户端属于 **shared infrastructure**，不是某个 BC 的领域。各
 | 适配器 | `xhr-object-storage`（OSS presigned PUT 进度）、`fetch-job-event`（SSE，断流后重连，不能走普通 JSON client） |
 | UI | `UploadView`、`DatasetUploadPanel`、`TrainingJobPanel`、`useDatasetTraining` |
 
-归档 **不是** zip。上传完成只把数据集设为 READY；用户点开始训练后才创建或复用训练任务并入队。列表按数据集显示，只有附带任务的行参与 SSE 观察。关闭页面或切换项目会中止 PUT 并保留 UPLOADING 记录。主动取消上传时先中止 PUT，再删除数据集；删除失败时显示错误并保留记录以便重试。在途 PUT 可能在清理后写入并留下对象。PLY 上传不属于本 BC。
+归档 **不是** zip。上传完成只把数据集设为 READY；用户点开始训练后才创建或复用训练任务并入队。列表按数据集显示，只有附带任务的行参与 SSE 观察。上传可在当前页面会话内暂停：当前文件传完后停止启动下一个文件，继续时从未上传文件接续；关闭页面或切换项目会中止 PUT 并保留 UPLOADING 记录。主动取消上传时先中止 PUT，再删除数据集；删除失败时显示错误并保留记录以便重试。在途 PUT 可能在清理后写入并留下对象。PLY 上传不属于本 BC。
 
 训练任务快照与进度事件都映射 `computeStatus`、`cloudStatus`、`computeStatusReason`、`cancellationPending`、`cleanupPending` 和 `updatedAt`。旧响应缺少取消/清理布尔字段时按 `false` 处理；快照同版本时允许 REST 补全或更新完整任务详情（包括签名下载地址），较旧事件或快照不会覆盖当前任务。版本比较保留 Instant 纳秒精度，并按时区偏移比较时间。终态事件会独立补全 REST 详情；旧请求不覆盖 SSE 终态，后续 REST 轮询重取详情，临时失败后继续轮询恢复。创建等待、实例启动和任务运行状态的原始分类位于 domain policy，展示文案由 presentation 映射到 i18n；取消或资源清理未完成时继续同步，并禁用删除操作，直到清理确认。
 

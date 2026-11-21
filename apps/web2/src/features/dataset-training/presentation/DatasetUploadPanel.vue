@@ -32,14 +32,35 @@ const datasetName = ref('')
 const archive = ref<DatasetArchive | null>(null)
 const pending = ref(false)
 let uploadOwner: AbortController | null = null
+const paused = ref(false)
+const pausable = ref(false)
+let resumeUpload: (() => void) | null = null
+
+// Wake the queue on resume or interruption.
+function wakeUpload() {
+  resumeUpload?.()
+  resumeUpload = null
+}
+
+// Wait between files without interrupting the current PUT.
+async function waitForResume(owner: AbortController) {
+  while (paused.value && !owner.signal.aborted) {
+    await new Promise<void>((resolve) => { resumeUpload = resolve })
+  }
+}
+
+function pauseUpload() { paused.value = true }
+function continueUpload() { paused.value = false; wakeUpload() }
 // Explicit cancellation also asks the server to delete the dataset.
 function cancelUpload() {
   uploadOwner?.abort()
+  wakeUpload()
   wait.hide()
 }
 // Leaving interrupts the transfer but retains its uploading record.
 function leaveUpload() {
   uploadOwner?.abort('leave-page')
+  wakeUpload()
   uploadOwner = null
   pending.value = false
   wait.hide()
@@ -90,6 +111,8 @@ async function uploadArchive() {
   uploadOwner = owner
   const hubGeneration = training.watchHub.generation()
   pending.value = true
+  paused.value = false
+  pausable.value = true
   uploadProgress.value = 0
   resetSpeed()
   errorMessage.value = ''
@@ -102,6 +125,8 @@ async function uploadArchive() {
       name: datasetName.value.trim() || defaultDatasetName(),
       archive: archive.value,
       onCreated: () => emit('changed'),
+      waitForResume: () => waitForResume(owner),
+      onFinishing: () => { pausable.value = false },
       onProgress: (progress: { percent: number; loaded: number }) => {
         if (owner.signal.aborted || uploadOwner !== owner || hubGeneration !== training.watchHub.generation()) return
         uploadProgress.value = progress.percent
@@ -135,7 +160,7 @@ async function uploadArchive() {
     archive.value = null
     wait.showDone(t('wait.done'), 100, speedLabel.value)
   } finally {
-    if (uploadOwner === owner) { pending.value = false; uploadOwner = null }
+    if (uploadOwner === owner) { pending.value = false; pausable.value = false; paused.value = false; uploadOwner = null }
   }
 }
 </script>
@@ -166,6 +191,10 @@ async function uploadArchive() {
     <p v-if="errorMessage" class="upload-error">{{ errorMessage }}</p>
     <WaitOverlay
       :cancellable="!waitView.complete"
+      :pausable="pausable && !waitView.complete"
+      :paused="paused"
+      @pause="pauseUpload"
+      @resume="continueUpload"
       @cancel="cancelUpload()"
       :visible="waitView.visible"
       :phase="waitView.phase"

@@ -14,7 +14,7 @@ export type SubmitDatasetProgress = {
 
 export async function submitDatasetUseCase(
   deps: { jobs: TrainingJobRepository; objectStorage: ObjectStoragePort },
-  input: { projectId: string; name: string; archive: DatasetArchive; signal?: AbortSignal; onCreated?: () => void; onProgress?: (progress: SubmitDatasetProgress) => void },
+  input: { projectId: string; name: string; archive: DatasetArchive; signal?: AbortSignal; onCreated?: () => void; waitForResume?: () => Promise<void>; onFinishing?: () => void; onProgress?: (progress: SubmitDatasetProgress) => void },
 ): Promise<Result<DatasetRow>> {
   if (input.signal?.aborted) return err(new DomainError('OPERATION_CANCELLED'))
   const name = input.name.trim()
@@ -36,6 +36,7 @@ export async function submitDatasetUseCase(
   try {
     checkCancelled()
     for (const fileItem of input.archive.files) {
+      await input.waitForResume?.()
       checkCancelled()
       const upload = ticket.uploads.find(item => item.archivedName === fileItem.archivedName)
       if (!upload) throw new DomainError('DATASET_MISSING_UPLOAD_URL')
@@ -45,12 +46,15 @@ export async function submitDatasetUseCase(
       completedBytes += fileItem.sizeBytes
       report(completedBytes)
     }
+    await input.waitForResume?.()
     checkCancelled()
     const manifestUrl = ticket.uploads.find(item => item.archivedName === 'manifest.json')?.uploadUrl || ticket.manifestUploadUrl
     if (!manifestUrl) throw new DomainError('DATASET_MISSING_UPLOAD_URL')
     await deps.objectStorage.put(manifestUrl, input.archive.manifestBlob, 'application/json',
       loaded => report(completedBytes + loaded), input.signal)
+    await input.waitForResume?.()
     checkCancelled()
+    input.onFinishing?.()
     // Once completion reaches the server, cancellation cannot roll it back.
     const result = await deps.jobs.completeUpload!(datasetId)
     if (!result[0]) report(totalBytes)

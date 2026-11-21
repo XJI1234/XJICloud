@@ -224,6 +224,8 @@ export default {
   },
   training: {
     connectionLost: 'Connection lost. Recovering; you can also retry.',
+    pause: 'Pause',
+    resume: 'Resume',
     eyebrow: 'Training Jobs',
     title: 'Datasets and Training',
     refresh: 'Refresh',

@@ -224,6 +224,8 @@ export default {
   },
   training: {
     connectionLost: '连接中断，正在尝试恢复；可手动重试。',
+    pause: '暂停',
+    resume: '继续',
     eyebrow: '训练任务',
     title: '数据集与训练',
     refresh: '刷新',

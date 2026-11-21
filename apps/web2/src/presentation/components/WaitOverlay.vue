@@ -18,6 +18,8 @@ const props = withDefaults(
     complete?: boolean
     awaitConfirm?: boolean
     cancellable?: boolean
+    pausable?: boolean
+    paused?: boolean
   }>(),
   {
     percent: 0,
@@ -25,12 +27,16 @@ const props = withDefaults(
     complete: false,
     awaitConfirm: false,
     cancellable: false,
+    pausable: false,
+    paused: false,
   },
 )
 
 const emit = defineEmits<{
   dismiss: []
   cancel: []
+  pause: []
+  resume: []
 }>()
 
 const { t } = useI18n()
@@ -85,7 +91,8 @@ watch(() => props.visible, async (visible, _old, onCleanup) => {
             <h2 :id="titleId" class="wait-panel__title">{{ title }}</h2>
             <UploadProgressBar v-if="showMeter()" :percent="percent" :speed="speed" />
           </div>
-          <footer v-if="awaitConfirm || cancellable" class="wait-panel__footer">
+          <footer v-if="awaitConfirm || cancellable || pausable" class="wait-panel__footer">
+            <AppButton v-if="pausable && !complete" @click="paused ? emit('resume') : emit('pause')">{{ paused ? t('training.resume') : t('training.pause') }}</AppButton>
             <AppButton :disabled="!complete && !cancellable" @click="tryCancel">{{ t('common.cancel') }}</AppButton>
             <AppButton variant="primary" :disabled="!complete" @click="tryDismiss">
               {{ t('common.confirm') }}
