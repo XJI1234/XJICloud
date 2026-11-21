@@ -240,12 +240,12 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 | POST | `/datasets/{datasetId}/complete` | 确认上传完成，不入队 |
 | POST | `/datasets/{datasetId}/training` | 显式开始或重新训练，复用任务记录 |
 | DELETE | `/datasets/{datasetId}` | 先清理 OSS 前缀，再删除数据集及关联记录 |
-| POST | `/projects/{id}/datasets/{jobId}/complete` | 旧客户端兼容接口，待后续阶段移除 |
-| GET | `/projects/{id}/jobs` | 旧客户端兼容接口，待后续阶段移除 |
 | GET | `/jobs/{id}` | 任务详情 |
 | GET | `/jobs/{id}/events` | **SSE** 进度（需 Authorization，前端用 fetch 流式读） |
 
-prod 使用 `ddl-auto: validate` 时需先建表：
+**数据库前提：** 数据集解耦版本要求目标库预先具备完整目标 schema，包括 `datasets`、`dataset_assets.dataset_id` 和唯一的 `training_jobs.dataset_id` 等全部业务表、字段与约束；本规格不提供旧数据迁移。旧库不能只运行下面的历史迁移后就直接升级。`application.yml` 中 prod 默认 `ddl-auto: validate` 只校验、不建表或补列；`deploy/config/application-prod.yml.example` 显式设置 `update`，实际生效策略可能被外部配置覆盖，且 `update` 不保证完成旧数据迁移。不得擅自删除或重建现有数据库。
+
+以下 `model_versions` 为历史表结构示例，不能替代完整目标 schema：
 
 ```sql
 CREATE TABLE model_versions (
@@ -260,7 +260,7 @@ CREATE TABLE model_versions (
 );
 ```
 
-本地 H2 启动时，Hibernate 为 `eci_cleanup_confirmed` 添加 `DEFAULT FALSE`，backend 在派发和任务服务初始化期间以事务执行旧 claim 证据回填，并在既有 `system_config` 表写入一次性标记，重启不会把新 claim 误认成旧数据。升级已有 PostgreSQL `training_jobs` 表时，先应用此前的训练派发迁移，再应用云端状态字段迁移；这些 SQL 由部署流程显式执行，生产 `ddl-auto: validate` 不会自动补列：
+本地 H2 启动时，Hibernate 为 `eci_cleanup_confirmed` 添加 `DEFAULT FALSE`，backend 在派发和任务服务初始化期间以事务执行旧 claim 证据回填，并在既有 `system_config` 表写入一次性标记，重启不会把新 claim 误认成旧数据。以下云端状态字段 SQL 仅为历史迁移，不包含数据集解耦 schema，也不能单独用于旧库升级。若实际生效策略为 `ddl-auto: validate`，Hibernate 不会自动补列：
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20261019_01__training_cloud_status_fields.sql
@@ -378,7 +378,7 @@ JPA：`users`, `projects`, `model_assets`, `viewer_configs`, `training_jobs`, `d
 
 Redis 列表：`xjicloud:jobs`
 
-OSS：`datasets/{jobId}/images/`、`outputs/{jobId}/model.ply`
+OSS：`projects/{projectId}/datasets/{datasetId}/images/`、`projects/{projectId}/datasets/{datasetId}/jobs/{jobId}/model.ply`
 
 ---
 

@@ -3,7 +3,6 @@ package com.xjicloud.worker;
 import com.xjicloud.auth.JwtService;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.WorkerProperties;
-import com.xjicloud.job.DatasetAsset;
 import com.xjicloud.job.DatasetAssetRepository;
 import com.xjicloud.job.JobStatus;
 import com.xjicloud.job.TrainingJob;
@@ -15,7 +14,6 @@ import com.xjicloud.worker.dto.JobCompleteRequest;
 import com.xjicloud.worker.dto.JobFailRequest;
 import com.xjicloud.worker.dto.JobProgressRequest;
 import com.xjicloud.worker.dto.WorkerHeartbeatRequest;
-import com.xjicloud.worker.dto.WorkerImageItem;
 import com.xjicloud.worker.dto.WorkerJobPayload;
 import com.xjicloud.worker.dto.WorkerRegisterRequest;
 import com.xjicloud.worker.dto.WorkerRegisterResponse;
@@ -138,34 +136,6 @@ public class WorkerService {
                 workerNodeRepository.save(worker);
             }
         }
-    }
-
-    private WorkerJobPayload buildPayload(UUID jobId) {
-        TrainingJob job = trainingJobRepository.findById(jobId)
-                .orElseThrow(() -> new BusinessException("任务不存在", HttpStatus.NOT_FOUND));
-        List<WorkerImageItem> images = (job.getDatasetId() == null
-                ? datasetAssetRepository.findByJobIdOrderByFileNameAsc(jobId)
-                : datasetAssetRepository.findByDatasetIdOrderByFileNameAsc(job.getDatasetId())).stream()
-                .map(this::toImageItem)
-                .toList();
-        String outputKey = job.getOutputOssKey() != null
-                ? job.getOutputOssKey()
-                : ossStorageService.buildOutputKey(jobId);
-        return new WorkerJobPayload(
-                jobId,
-                job.getInputOssPrefix(),
-                images,
-                ossStorageService.presignPutUrl(outputKey, "application/octet-stream"),
-                outputKey
-        );
-    }
-
-    private WorkerImageItem toImageItem(DatasetAsset asset) {
-        return new WorkerImageItem(
-                asset.getFileName(),
-                asset.getOssKey(),
-                ossStorageService.presignGetUrl(asset.getOssKey())
-        );
     }
 
     private void requireWorkerJob(WorkerNode worker, UUID jobId) {

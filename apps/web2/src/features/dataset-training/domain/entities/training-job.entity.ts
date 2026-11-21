@@ -86,8 +86,7 @@ export type PresignedUpload = {
 }
 
 export type DatasetUploadTicket = {
-  jobId?: string
-  datasetId?: string
+  datasetId: string
   manifestUploadUrl: string
   uploads: PresignedUpload[]
 }

@@ -160,12 +160,13 @@ class TrainingDispatchRaceTest {
         TrainingJob job = new TrainingJob();
         job.setId(jobId);
         job.setProjectId(UUID.randomUUID());
+        job.setDatasetId(UUID.randomUUID());
         job.setUserId(UUID.randomUUID());
         job.setName("dispatch-race-test");
         job.setStatus(JobStatus.QUEUED);
         job.setStage("queued");
-        job.setInputOssPrefix("datasets/" + jobId + "/");
-        job.setOutputOssKey("outputs/" + jobId + "/model.ply");
+        job.setOutputOssKey("projects/" + job.getProjectId() + "/datasets/" + job.getDatasetId()
+                + "/jobs/" + jobId + "/model.ply");
         job.setDispatchAttempt(attempt);
         job.setClientRequestId(clientRequestId);
         job.setCreatedAt(Instant.now());

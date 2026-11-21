@@ -113,11 +113,10 @@ class TrainingDispatchServiceTest {
     void dispatchBindsOneEciTaskWithStoredDatasetKeysAndOneShotCommandOutsideDatabaseTransaction()
             throws IOException {
         UUID jobId = queuedJob(1, "request-key-1");
-        saveAsset(jobId, "0001.jpg", "datasets/" + jobId + "/images/0001.jpg");
-        saveAsset(jobId, "0002.jpg", "datasets/" + jobId + "/images/0002.jpg");
+        saveAsset(jobId, "0001.jpg", expectedDatasetPrefix(jobId) + "images/0001.jpg");
+        saveAsset(jobId, "0002.jpg", expectedDatasetPrefix(jobId) + "images/0002.jpg");
         UUID taskId = UUID.randomUUID();
         when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId).thenReturn(jobId);
-        when(ossStorageService.buildOutputKey(jobId)).thenReturn("outputs/" + jobId + "/model.ply");
         when(eciManagerClient.createTask(any())).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return new EciManagerTaskResponse(taskId, "STARTING");
@@ -129,7 +128,7 @@ class TrainingDispatchServiceTest {
         TrainingJob persisted = jobs.findById(jobId).orElseThrow();
         assertThat(persisted.getStatus()).isEqualTo(JobStatus.QUEUED);
         assertThat(persisted.getEciTaskId()).isEqualTo(taskId);
-        assertThat(persisted.getOutputOssKey()).isEqualTo("outputs/" + jobId + "/model.ply");
+        assertThat(persisted.getOutputOssKey()).isEqualTo(expectedOutputKey(jobId));
         assertThat(persisted.getClientRequestId()).isEqualTo("request-key-1");
         assertThat(eciProperties.trainingImage()).isEqualTo("registry.example.test/xjicloud/worker:test");
         assertThat(eciProperties.connectTimeout()).isEqualTo(Duration.ofMillis(125));
@@ -161,10 +160,10 @@ class TrainingDispatchServiceTest {
                 .isTrue();
         assertThat(request.getValue().storage().mode()).isEqualTo("keys");
         assertThat(request.getValue().storage().inputKeys()).containsExactly(
-                "datasets/" + jobId + "/images/0001.jpg",
-                "datasets/" + jobId + "/images/0002.jpg"
+                expectedDatasetPrefix(jobId) + "images/0001.jpg",
+                expectedDatasetPrefix(jobId) + "images/0002.jpg"
         );
-        assertThat(request.getValue().storage().outputKey()).isEqualTo("outputs/" + jobId + "/model.ply");
+        assertThat(request.getValue().storage().outputKey()).isEqualTo(expectedOutputKey(jobId));
         verify(eciManagerClient, times(1)).createTask(any());
         verify(sseService, never()).publish(jobId, JobStatus.RUNNING, 0, "training", "算力容器已开始训练");
     }
@@ -412,7 +411,7 @@ class TrainingDispatchServiceTest {
         TrainingJob completed = jobs.findById(jobId).orElseThrow();
         assertThat(completed.getStatus()).isEqualTo(JobStatus.COMPLETED);
         assertThat(completed.getProgress()).isEqualTo(100);
-        assertThat(completed.getOutputOssKey()).isEqualTo("outputs/" + jobId + "/model.ply");
+        assertThat(completed.getOutputOssKey()).isEqualTo(expectedOutputKey(jobId));
         verify(sseService).publish(
                 eq(jobId), eq(JobStatus.COMPLETED), eq(100), eq("completed"), eq("训练完成"),
                 eq("SUCCEEDED"), isNull(), isNull(), eq(false), eq(true), any(Instant.class));
@@ -519,9 +518,7 @@ class TrainingDispatchServiceTest {
         TrainingJob failed = jobs.findById(jobId).orElseThrow();
         assertThat(failed.getStatus()).isEqualTo(JobStatus.FAILED);
         assertThat(failed.getEciTaskId()).isEqualTo(taskId);
-        UserAccount owner = new UserAccount();
-        owner.setId(failed.getUserId());
-        assertThatThrownBy(() -> jobService.deleteOwnedJob(owner, jobId)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> DatasetService.requireDeletable(failed)).isInstanceOf(BusinessException.class);
         assertThat(jobs.findById(jobId)).isPresent();
         assertThatThrownBy(() -> jobService.retryJob(jobId)).isInstanceOf(BusinessException.class);
         assertThat(jobs.findById(jobId).orElseThrow().getStatus()).isEqualTo(JobStatus.FAILED);
@@ -686,12 +683,13 @@ class TrainingDispatchServiceTest {
         TrainingJob job = new TrainingJob();
         job.setId(jobId);
         job.setProjectId(UUID.randomUUID());
+        job.setDatasetId(UUID.randomUUID());
         job.setUserId(UUID.randomUUID());
         job.setName("dispatch-test");
         job.setStatus(JobStatus.QUEUED);
         job.setStage("queued");
-        job.setInputOssPrefix("datasets/" + jobId + "/");
-        job.setOutputOssKey("outputs/" + jobId + "/model.ply");
+        job.setOutputOssKey("projects/" + job.getProjectId() + "/datasets/" + job.getDatasetId()
+                + "/jobs/" + jobId + "/model.ply");
         job.setDispatchAttempt(attempt);
         job.setClientRequestId(clientRequestId);
         job.setCreatedAt(Instant.now());
@@ -700,9 +698,20 @@ class TrainingDispatchServiceTest {
         return jobId;
     }
 
+    /** Derives the confirmed dataset prefix from the job identities. */
+    private String expectedDatasetPrefix(UUID jobId) {
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        return "projects/" + job.getProjectId() + "/datasets/" + job.getDatasetId() + "/";
+    }
+
+    /** Derives the confirmed output key independently of the stored output key. */
+    private String expectedOutputKey(UUID jobId) {
+        return expectedDatasetPrefix(jobId) + "jobs/" + jobId + "/model.ply";
+    }
+
     private void saveAsset(UUID jobId, String name, String key) {
         DatasetAsset asset = new DatasetAsset();
-        asset.setJobId(jobId);
+        asset.setDatasetId(jobs.findById(jobId).orElseThrow().getDatasetId());
         asset.setFileName(name);
         asset.setOssKey(key);
         asset.setSizeBytes(10);

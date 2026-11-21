@@ -96,14 +96,15 @@ public class TrainingDispatchService {
             }
             String output = job.getOutputOssKey();
             if (output == null || output.isBlank()) {
-                output = oss.buildOutputKey(id);
+                if (job.getDatasetId() == null) throw new IllegalStateException("训练任务缺少数据集");
+                output = oss.buildOutputKey(job.getProjectId(), job.getDatasetId(), id);
                 job.setOutputOssKey(output);
             }
             UUID token = UUID.randomUUID();
             job.setDispatchClaimActive(true); job.setDispatchClaimToken(token); job.setDispatchClaimedAt(now);
             job.setDispatchNextAttemptAt(null);
             save(job, now);
-            List<String> inputs = (job.getDatasetId() == null ? assets.findByJobIdOrderByFileNameAsc(id) : assets.findByDatasetIdOrderByFileNameAsc(job.getDatasetId())).stream().map(DatasetAsset::getOssKey).toList();
+            List<String> inputs = assets.findByDatasetIdOrderByFileNameAsc(job.getDatasetId()).stream().map(DatasetAsset::getOssKey).toList();
             return new DispatchClaim(id, job.getDispatchAttempt(), job.getClientRequestId(), token, inputs, output,
                     previousRequestSentAt);
         });

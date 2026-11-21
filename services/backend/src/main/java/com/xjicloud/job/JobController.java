@@ -64,23 +64,6 @@ public class JobController {
         return ApiResponse.ok(datasetService.start(user, datasetId));
     }
 
-    @PostMapping("/projects/{projectId}/datasets/{jobId}/complete")
-    public ApiResponse<JobResponse> completeDataset(
-            @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID projectId,
-            @PathVariable UUID jobId
-    ) {
-        return ApiResponse.ok(trainingJobService.completeDataset(user, projectId, jobId));
-    }
-
-    @GetMapping("/projects/{projectId}/jobs")
-    public ApiResponse<List<JobResponse>> listProjectJobs(
-            @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID projectId
-    ) {
-        return ApiResponse.ok(trainingJobService.listProjectJobs(user, projectId));
-    }
-
     @GetMapping("/jobs/{jobId}")
     public ApiResponse<JobResponse> getJob(
             @AuthenticationPrincipal UserAccount user,
@@ -106,12 +89,4 @@ public class JobController {
         return ApiResponse.ok(trainingJobService.cancelOwnedJob(user, jobId));
     }
 
-    @DeleteMapping("/jobs/{jobId}")
-    public ApiResponse<Void> deleteJob(
-            @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID jobId
-    ) {
-        trainingJobService.deleteOwnedJob(user, jobId);
-        return ApiResponse.ok(null);
-    }
 }

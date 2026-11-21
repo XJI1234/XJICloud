@@ -221,18 +221,6 @@ public class OssStorageService {
         return buildDatasetPrefix(projectId, datasetId) + "jobs/" + jobId + "/model.ply";
     }
 
-    public String buildDatasetPrefix(UUID jobId) {
-        return "datasets/" + jobId + "/";
-    }
-
-    public String buildDatasetImageKey(UUID jobId, String archivedName) {
-        return buildDatasetPrefix(jobId) + "images/" + archivedName;
-    }
-
-    public String buildOutputKey(UUID jobId) {
-        return "outputs/" + jobId + "/model.ply";
-    }
-
     private OssRuntimeConfig loadRuntimeConfig() {
         return new OssRuntimeConfig(
                 getConfigValue(KEY_ENDPOINT, defaults.endpoint()),

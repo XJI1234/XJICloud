@@ -217,14 +217,18 @@ cd services/backend && mvn -DskipTests package
 # 产物：services/backend/target/xjicloud-backend-1.0.0.jar
 ```
 
-升级已有 PostgreSQL 数据库前，先备份数据库并应用训练派发字段迁移；生产 profile 使用 `ddl-auto: validate`，不会自动补列：
+**数据库前提（数据集与训练解耦版本）：** 启动新 backend 前，目标 PostgreSQL 必须已具备与当前实体一致的完整 schema，包括 `datasets` 表、`dataset_assets.dataset_id` 和 `training_jobs.dataset_id`（唯一约束），以及所有其他现有业务表、字段与约束。旧的 `dataset_assets.job_id` / `training_jobs.input_oss_prefix` 不再是新模型的输入。仅执行下面的历史训练派发迁移不能创建这些结构，也不提供旧数据迁移，不能据此对旧库直接就地升级。旧数据如何处理不在已确认规格范围，须先另行确定方案。
+
+仓库内 `application.yml` 的 prod profile 默认 `ddl-auto: validate`，只校验而不建表或补列；`deploy/config/application-prod.yml.example` 则显式配置 `update`，外部配置可能覆盖默认值，应核对实际生效配置。`update` 也不能作为旧数据迁移或完整 schema 升级的保证。切勿为了满足校验擅自清理现有数据库。
+
+以下 SQL 仅是此前训练派发字段的历史迁移，不能单独用于将旧库升级到数据集解耦版本：
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20260923_01__training_dispatch_fields.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20260923_02__training_dispatch_backoff.sql
 ```
 
-第一项迁移将现有任务的 `dispatch_attempt` 回填为 `0`、将 claim/cancellation 标志初始化为 `false`。第二项为 ECI 派发失败和配置缺失添加持久化重试时间。后端会在派发前为旧 `QUEUED` 任务补齐 attempt 和幂等键。
+第一项迁移将历史任务的 `dispatch_attempt` 回填为 `0`、将 claim/cancellation 标志初始化为 `false`；第二项添加持久化重试时间。这些操作均不解决新版本的数据集 schema 或旧数据兼容问题。
 
 
 

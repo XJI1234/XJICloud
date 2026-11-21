@@ -102,12 +102,13 @@ class TrainingDispatchLegacyEvidenceTest {
         TrainingJob job = new TrainingJob();
         job.setId(id);
         job.setProjectId(UUID.randomUUID());
+        job.setDatasetId(UUID.randomUUID());
         job.setUserId(UUID.randomUUID());
         job.setName("dispatch-legacy-test");
         job.setStatus(JobStatus.QUEUED);
         job.setStage("queued");
-        job.setInputOssPrefix("datasets/" + id + "/");
-        job.setOutputOssKey("outputs/" + id + "/model.ply");
+        job.setOutputOssKey("projects/" + job.getProjectId() + "/datasets/" + job.getDatasetId()
+                + "/jobs/" + id + "/model.ply");
         job.setDispatchAttempt(1);
         job.setClientRequestId(requestId + "-" + id);
         job.setCreatedAt(Instant.now());

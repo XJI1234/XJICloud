@@ -42,9 +42,6 @@ public class TrainingJob {
     private String message;
 
     @Column(length = 512)
-    private String inputOssPrefix;
-
-    @Column(length = 512)
     private String outputOssKey;
 
     @Column(length = 1024)
@@ -163,14 +160,6 @@ public class TrainingJob {
 
     public void setMessage(String message) {
         this.message = message;
-    }
-
-    public String getInputOssPrefix() {
-        return inputOssPrefix;
-    }
-
-    public void setInputOssPrefix(String inputOssPrefix) {
-        this.inputOssPrefix = inputOssPrefix;
     }
 
     public String getOutputOssKey() {

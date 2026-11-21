@@ -117,9 +117,6 @@ public class ProjectService {
         }
         modelAssetRepository.deleteByProjectId(projectId);
 
-        for (TrainingJob job : jobs) {
-            datasetAssetRepository.deleteByJobId(job.getId());
-        }
         trainingJobRepository.deleteByProjectId(projectId);
 
         // Disk cleanup runs after DB commit (see afterCommit registration below).

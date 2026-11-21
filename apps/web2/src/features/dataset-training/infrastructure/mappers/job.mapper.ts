@@ -22,7 +22,6 @@ export type JobResponseDto = {
 }
 
 export type CreateDatasetResponseDto = {
-  jobId?: string
   datasetId?: string
   manifestUploadUrl?: string
   uploads?: Array<{
@@ -82,7 +81,6 @@ export function mapDatasetRow(dto: DatasetRowDto): DatasetRow {
 export function mapTicketFromDto(dto: CreateDatasetResponseDto): DatasetUploadTicket {
   return {
     datasetId: dto.datasetId ?? '',
-    jobId: dto.jobId,
     manifestUploadUrl: dto.manifestUploadUrl ?? '',
     uploads: (dto.uploads ?? []).map((item) => ({
       archivedName: item.archivedName ?? '',

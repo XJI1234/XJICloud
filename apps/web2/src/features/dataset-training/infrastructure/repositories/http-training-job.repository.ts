@@ -43,24 +43,6 @@ export function createHttpTrainingJobRepository(http: HttpClient): TrainingJobRe
         return err(mapHttpError(error))
       }
     },
-    async completeDataset(projectId, jobId): Promise<Result<TrainingJob>> {
-      try {
-        const dto = await http.request<JobResponseDto>(`/api/v1/projects/${projectId}/datasets/${jobId}/complete`, {
-          method: 'POST',
-        })
-        return ok(mapJobFromDto(dto))
-      } catch (error) {
-        return err(mapHttpError(error))
-      }
-    },
-    async listByProject(projectId): Promise<Result<TrainingJob[]>> {
-      try {
-        const dto = await http.request<JobResponseDto[]>(`/api/v1/projects/${projectId}/jobs`)
-        return ok((dto ?? []).map(mapJobFromDto))
-      } catch (error) {
-        return err(mapHttpError(error))
-      }
-    },
     async getById(jobId): Promise<Result<TrainingJob>> {
       try {
         const dto = await http.request<JobResponseDto>(`/api/v1/jobs/${jobId}`)
@@ -73,14 +55,6 @@ export function createHttpTrainingJobRepository(http: HttpClient): TrainingJobRe
       try {
         const dto = await http.request<JobResponseDto>(`/api/v1/jobs/${jobId}/cancel`, { method: 'POST' })
         return ok(mapJobFromDto(dto))
-      } catch (error) {
-        return err(mapHttpError(error))
-      }
-    },
-    async delete(jobId): Promise<Result<void>> {
-      try {
-        await http.request<void>(`/api/v1/jobs/${jobId}`, { method: 'DELETE' })
-        return ok(undefined)
       } catch (error) {
         return err(mapHttpError(error))
       }

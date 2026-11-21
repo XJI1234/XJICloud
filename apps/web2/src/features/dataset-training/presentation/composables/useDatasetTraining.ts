@@ -1,7 +1,7 @@
 import { inject } from 'vue'
 import { CONTAINER_KEY } from '@/shared/di'
 import { buildDatasetArchive } from '../../domain/services/dataset-archive.service'
-import { cancelOrDeleteJobUseCase, submitDatasetUseCase } from '../../application/use-cases/submit-dataset.usecase'
+import { submitDatasetUseCase } from '../../application/use-cases/submit-dataset.usecase'
 import {
   computeStatusCategory,
   isActiveJob,
@@ -21,8 +21,6 @@ export function useDatasetTraining() {
     startTraining: (datasetId: string) => container.jobs.startTraining!(datasetId),
     deleteDataset: (datasetId: string) => container.jobs.deleteDataset!(datasetId),
     cancelJob: (jobId: string) => container.jobs.cancel(jobId),
-    cancelOrDelete: (job: Parameters<typeof cancelOrDeleteJobUseCase>[1]) =>
-      cancelOrDeleteJobUseCase({ jobs: container.jobs }, job),
     watchHub: container.jobWatch,
     isActiveJob,
     computeStatusCategory,

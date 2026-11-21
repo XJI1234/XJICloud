@@ -56,7 +56,7 @@ class TrainingDispatchStartupUpgradeTest {
             assertThat(recovered.isDispatchClaimActive()).isFalse();
             assertThat(recovered.getDispatchClaimedAt()).isNull();
             assertThat(recovered.getDispatchRequestSentAt()).isEqualTo(LEGACY_CLAIMED_AT);
-            assertThatThrownBy(() -> jobService.deleteOwnedJob(ownerOf(recovered), LEGACY_JOB_ID))
+            assertThatThrownBy(() -> DatasetService.requireDeletable(recovered))
                     .isInstanceOf(BusinessException.class);
             assertThatThrownBy(() -> jobService.retryJob(LEGACY_JOB_ID))
                     .isInstanceOf(BusinessException.class);

@@ -58,12 +58,9 @@ function event(fields: Partial<LifecycleEvent> = {}): LifecycleEvent {
 
 function createRepository(getById: TrainingJobRepository['getById'] = async () => ok(job('RUNNING'))) {
   return {
-    createDataset: async () => ok({ jobId: 'job-1', manifestUploadUrl: '', uploads: [] }),
-    completeDataset: async () => ok(job('QUEUED')),
-    listByProject: async () => ok([]),
     getById,
     cancel: async () => ok(job('CANCELLED')),
-    delete: async () => ok(undefined),
+    deleteDataset: async () => ok(undefined),
   } as unknown as TrainingJobRepository
 }
 

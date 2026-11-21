@@ -1,10 +1,9 @@
 import { DomainError } from '@/shared/domain-error'
-import { err, ok, type Result } from '@/shared/result'
-import type { DatasetArchive, DatasetRow, TrainingJob } from '../../domain/entities/training-job.entity'
+import { err, type Result } from '@/shared/result'
+import type { DatasetArchive, DatasetRow } from '../../domain/entities/training-job.entity'
 import type { ObjectStoragePort } from '../../domain/repositories/object-storage.port'
 import type { TrainingJobRepository } from '../../domain/repositories/training-job.repository'
 import { totalArchiveBytes } from '../../domain/services/dataset-archive.service'
-import { canCancelJob, canDeleteJob } from '../../domain/services/job-policy.service'
 
 export type SubmitDatasetProgress = {
   percent: number
@@ -24,7 +23,7 @@ export async function submitDatasetUseCase(
   }
 
   if (!input.signal?.aborted) input.onCreated?.()
-  const datasetId = ticket.datasetId ?? ticket.jobId ?? ''
+  const datasetId = ticket.datasetId
   const totalBytes = totalArchiveBytes(input.archive)
   let completedBytes = 0
   const checkCancelled = () => { if (input.signal?.aborted) throw new DomainError('OPERATION_CANCELLED') }
@@ -67,17 +66,4 @@ export async function submitDatasetUseCase(
     }
     return err(new DomainError(code, undefined, { details: { datasetId } }))
   }
-}
-
-export async function cancelOrDeleteJobUseCase(
-  deps: { jobs: TrainingJobRepository },
-  job: TrainingJob,
-): Promise<Result<TrainingJob | void>> {
-  if (canCancelJob(job)) {
-    return deps.jobs.cancel(job.id)
-  }
-  if (canDeleteJob(job)) {
-    return deps.jobs.delete(job.id)
-  }
-  return err(new DomainError('JOB_CANNOT_DELETE'))
 }

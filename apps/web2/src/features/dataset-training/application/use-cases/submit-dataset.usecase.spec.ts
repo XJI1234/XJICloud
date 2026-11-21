@@ -80,11 +80,9 @@ describe('submit dataset', () => {
     const jobs = {
       createDataset: async () =>
         ok({ datasetId: 'dataset-1', manifestUploadUrl: '', uploads: [] }),
-      completeDataset: async () => ok(job()),
-      listByProject: async () => ok([]),
       getById: async () => ok(job()),
       cancel: async () => ok(job()),
-      delete: async () => ok(undefined),
+      deleteDataset: async () => ok(undefined),
     } as unknown as TrainingJobRepository
     const [error] = await submitDatasetUseCase(
       { jobs, objectStorage: { put: async () => undefined } },
@@ -107,13 +105,10 @@ describe('job watch hub', () => {
     const getById = vi.fn(async () => ok(job('COMPLETED')))
     const hub = createJobWatchHub({
       jobs: {
-        createDataset: async () => ok({ jobId: '', manifestUploadUrl: '', uploads: [] }),
-        completeDataset: async () => ok(job()),
-        listByProject: async () => ok([]),
         getById,
         cancel: async () => ok(job()),
-        delete: async () => ok(undefined),
-      },
+        deleteDataset: async () => ok(undefined),
+      } as unknown as TrainingJobRepository,
       events,
     })
     hub.replaceAll([job('RUNNING')])
@@ -127,13 +122,10 @@ describe('job watch hub', () => {
     const events: JobEventPort = { subscribe: () => () => undefined }
     const hub = createJobWatchHub({
       jobs: {
-        createDataset: async () => ok({ jobId: '', manifestUploadUrl: '', uploads: [] }),
-        completeDataset: async () => ok(job()),
-        listByProject: async () => ok([]),
         getById: async () => ok(job()),
         cancel: async () => ok(job()),
-        delete: async () => ok(undefined),
-      },
+        deleteDataset: async () => ok(undefined),
+      } as unknown as TrainingJobRepository,
       events,
     })
     const listener = vi.fn()
