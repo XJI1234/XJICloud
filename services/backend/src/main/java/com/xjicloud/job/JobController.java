@@ -53,6 +53,12 @@ public class JobController {
         return ApiResponse.ok(datasetService.complete(user, datasetId));
     }
 
+    @DeleteMapping("/datasets/{datasetId}")
+    public ApiResponse<Void> deleteDataset(@AuthenticationPrincipal UserAccount user, @PathVariable UUID datasetId) {
+        datasetService.delete(user, datasetId);
+        return ApiResponse.ok(null);
+    }
+
     @PostMapping("/datasets/{datasetId}/training")
     public ApiResponse<JobResponse> startTraining(@AuthenticationPrincipal UserAccount user, @PathVariable UUID datasetId) {
         return ApiResponse.ok(datasetService.start(user, datasetId));

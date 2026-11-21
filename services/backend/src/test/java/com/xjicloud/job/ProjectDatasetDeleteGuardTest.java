@@ -1,6 +1,11 @@
 package com.xjicloud.job;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -14,11 +19,13 @@ import com.xjicloud.auth.UserAccount;
 import com.xjicloud.auth.UserAccountRepository;
 import com.xjicloud.model.LocalFileStoreService;
 import com.xjicloud.model.ModelUploadSessionService;
+import com.xjicloud.oss.OssStorageService;
 import com.xjicloud.project.ProjectRepository;
 import com.xjicloud.queue.RedisQueueService;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,8 +33,15 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.util.ReflectionTestUtils;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
-/** Verifies the temporary project deletion guard with isolated storage. */
+/** Verifies that active training blocks project deletion with isolated storage. */
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:project-dataset-guard;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -50,16 +64,20 @@ class ProjectDatasetDeleteGuardTest {
     @Autowired DatasetAssetRepository assets;
     @Autowired TrainingJobRepository jobs;
     @Autowired JwtService jwt;
+    @Autowired OssStorageService oss;
     @MockBean RedisQueueService queue;
     @MockBean EciManagerClient eci;
     @MockBean LocalFileStoreService localFiles;
     @MockBean ModelUploadSessionService uploadSessions;
     private String authorization;
     private UUID projectId;
+    private S3Client s3;
 
     /** Creates a test user and project in the in-memory database. */
     @BeforeEach
     void setUp() throws Exception {
+        s3 = mock(S3Client.class);
+        ReflectionTestUtils.setField(oss, "s3Client", s3);
         UserAccount user = new UserAccount();
         user.setUsername("guard-" + UUID.randomUUID());
         user.setPasswordHash("test-only");
@@ -78,7 +96,7 @@ class ProjectDatasetDeleteGuardTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"UPLOADING", "READY", "QUEUED"})
+    @ValueSource(strings = {"QUEUED"})
     void projectWithDatasetCannotBeDeletedAndRetainsItsRecords(String state) throws Exception {
         UUID datasetId = UUID.fromString(postJson("/api/v1/projects/" + projectId + "/datasets",
                 "{\"name\":\"Photos\",\"files\":[{\"archivedName\":\"0001.jpg\","
@@ -96,6 +114,7 @@ class ProjectDatasetDeleteGuardTest {
         String path = "/api/v1/projects/" + projectId;
         mvc.perform(delete(path).servletPath(path).header("Authorization", authorization))
                 .andExpect(status().is4xxClientError());
+        verify(s3, never()).listObjectsV2(any(ListObjectsV2Request.class));
         assertThat(projects.existsById(projectId)).isTrue();
         assertThat(datasets.existsById(datasetId)).isTrue();
         assertThat(assets.findByDatasetIdOrderByFileNameAsc(datasetId)).hasSize(1);
@@ -108,7 +127,17 @@ class ProjectDatasetDeleteGuardTest {
     @Test
     void projectWithoutDatasetsCanStillBeDeleted() throws Exception {
         String path = "/api/v1/projects/" + projectId;
+        String objectKey = "projects/" + projectId + "/orphan.bin";
+        when(s3.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(ListObjectsV2Response.builder()
+                .contents(S3Object.builder().key(objectKey).build()).isTruncated(false).build());
+        when(s3.deleteObjects(any(DeleteObjectsRequest.class))).thenReturn(DeleteObjectsResponse.builder().build());
         mvc.perform(delete(path).servletPath(path).header("Authorization", authorization)).andExpect(status().isOk());
         assertThat(projects.existsById(projectId)).isFalse();
+        ArgumentCaptor<ListObjectsV2Request> listing = ArgumentCaptor.forClass(ListObjectsV2Request.class);
+        verify(s3).listObjectsV2(listing.capture());
+        assertThat(listing.getValue().prefix()).isEqualTo("projects/" + projectId + "/");
+        ArgumentCaptor<DeleteObjectsRequest> deletion = ArgumentCaptor.forClass(DeleteObjectsRequest.class);
+        verify(s3).deleteObjects(deletion.capture());
+        assertThat(deletion.getValue().delete().objects()).extracting(item -> item.key()).containsExactly(objectKey);
     }
 }

@@ -180,7 +180,7 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 
 **与 PLY/SPZ 模型上传的区别：** 图片数据集走 OSS + 训练队列；PLY/SPZ 走 `/projects/{id}/models/upload` 存本地盘，供查看器加载，**不是**训练输入。
 
-当前阶段项目包含新数据集时拒绝删除项目，避免产生孤儿记录；数据集删除 API 和 OSS 清理尚未实现（Ticket 02）；web2 的取消上传和删除数据集请求可能失败，并会显示错误。页面离开或项目切换时中止 PUT 并保留 UPLOADING 记录。真实 OSS/ECI 端到端路径尚未验证；不得删除本机 H2 或云端对象来执行本阶段验证。
+删除数据集和项目会先清理其 OSS 前缀中已存在的对象，再删除数据库记录；云端清理失败时记录保留，可重试。排队、运行或取消/清理尚未收敛时拒绝删除。取消上传先中止 PUT；在途预签名 PUT 仍可能在清理后写入，接受偶发残留。页面离开或项目切换只中止 PUT 并保留 UPLOADING 记录。真实 OSS/ECI 端到端路径尚未验证；不得删除本机 H2 或云端对象来执行本阶段验证。
 
 **Job 状态枚举：** `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`
 
@@ -239,6 +239,7 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 | GET | `/projects/{id}/datasets` | 数据集列表与可选训练任务摘要 |
 | POST | `/datasets/{datasetId}/complete` | 确认上传完成，不入队 |
 | POST | `/datasets/{datasetId}/training` | 显式开始或重新训练，复用任务记录 |
+| DELETE | `/datasets/{datasetId}` | 先清理 OSS 前缀，再删除数据集及关联记录 |
 | POST | `/projects/{id}/datasets/{jobId}/complete` | 旧客户端兼容接口，待后续阶段移除 |
 | GET | `/projects/{id}/jobs` | 旧客户端兼容接口，待后续阶段移除 |
 | GET | `/jobs/{id}` | 任务详情 |

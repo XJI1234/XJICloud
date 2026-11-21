@@ -97,11 +97,35 @@ public class DatasetService {
         return jobService.toResponse(job);
     }
 
-    /** Verifies dataset ownership and serializes concurrent mutations. */
+    /** Removes cloud objects before deleting the dataset and its metadata. */
+    @Transactional
+    public void delete(UserAccount user, UUID id) {
+        Dataset dataset = owned(user, id);
+        TrainingJob job = jobs.findForUpdateByDatasetId(id).orElse(null);
+        requireDeletable(job);
+        try {
+            oss.deletePrefix(oss.buildDatasetPrefix(dataset.projectId, dataset.id));
+        } catch (RuntimeException ex) {
+            throw new BusinessException("云端数据清理失败，请重试", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        assets.deleteByDatasetId(id);
+        if (job != null) jobs.delete(job);
+        datasets.delete(dataset);
+    }
+
+    /** Rejects deletion while training or cloud cleanup remains active. */
+    public static void requireDeletable(TrainingJob job) {
+        if (job != null && (job.getStatus() == JobStatus.QUEUED || job.getStatus() == JobStatus.RUNNING
+                || job.getStatus() == JobStatus.PENDING || job.isEciCancellationPending() || job.isEciCleanupPending())) {
+            throw new BusinessException("训练进行中或云端资源尚未清理，请先停止并等待清理完成", HttpStatus.CONFLICT);
+        }
+    }
+
+    /** Locks project before dataset to serialize creation, training and deletion. */
     private Dataset owned(UserAccount user, UUID id) {
-        Dataset dataset = datasets.findForUpdate(id).orElseThrow(() -> new BusinessException("数据集不存在", HttpStatus.NOT_FOUND));
-        projects.requireOwnedProject(user, dataset.projectId);
-        return dataset;
+        Dataset snapshot = datasets.findById(id).orElseThrow(() -> new BusinessException("数据集不存在", HttpStatus.NOT_FOUND));
+        projects.requireOwnedProjectForUpdate(user, snapshot.projectId);
+        return datasets.findForUpdate(id).orElseThrow(() -> new BusinessException("数据集不存在", HttpStatus.NOT_FOUND));
     }
 
     /** Projects a dataset and its optional training summary. */

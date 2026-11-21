@@ -669,8 +669,10 @@ xjicloud:
 **控制台基础配置：**
 
 1. 创建 Bucket（建议私有读写），地域与 `endpoint` 一致（如华东 2 上海）
-2. RAM 用户授予该 Bucket 的读写权限（`AliyunOSSFullAccess` 或自定义最小权限：`oss:ListObjects`、`oss:GetObject`、`oss:PutObject`）
+2. RAM 用户授予该 Bucket 的读写权限（`AliyunOSSFullAccess` 或自定义最小权限：`oss:ListObjects`、`oss:GetObject`、`oss:PutObject`、`oss:DeleteObject`）
 3. 服务器 B 安全组允许 **出站 443** 访问 `*.aliyuncs.com`
+
+取消上传、删除数据集或项目需要后端 RAM 身份具备 `oss:ListObjects` 与 `oss:DeleteObject`；缺少权限时删除失败且数据库记录保留。删除先清理现存对象；在途预签名 PUT 可能随后写入残留。
 
 **验证服务端连通：** 管理面板 → OSS 配置 → **测试连接**（成功表示后端 Java SDK 可访问 OSS）。
 

@@ -7,6 +7,7 @@ import jakarta.annotation.PostConstruct;
 import java.net.URI;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -20,6 +21,10 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectsResponse;
+import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
@@ -180,6 +185,27 @@ public class OssStorageService {
                 .build();
         PresignedGetObjectRequest presigned = s3Presigner.presignGetObject(presignRequest);
         return presigned.url().toString();
+    }
+
+    /** Deletes the objects listed under a non-empty prefix, failing on partial errors. */
+    public synchronized void deletePrefix(String prefix) {
+        if (prefix == null || prefix.isBlank()) return;
+        String token = null;
+        do {
+            ListObjectsV2Response page = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                    .bucket(runtimeConfig.bucket()).prefix(prefix).continuationToken(token).maxKeys(1000).build());
+            List<ObjectIdentifier> keys = page.contents().stream()
+                    .map(item -> ObjectIdentifier.builder().key(item.key()).build()).toList();
+            if (!keys.isEmpty()) {
+                DeleteObjectsResponse result = s3Client.deleteObjects(DeleteObjectsRequest.builder()
+                        .bucket(runtimeConfig.bucket()).delete(builder -> builder.objects(keys)).build());
+                if (result.hasErrors()) throw new IllegalStateException("OSS 部分对象删除失败");
+            }
+            token = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+            if (Boolean.TRUE.equals(page.isTruncated()) && (token == null || token.isBlank())) {
+                throw new IllegalStateException("OSS 分页标记缺失");
+            }
+        } while (token != null);
     }
 
     /** Builds project-scoped dataset storage keys. */

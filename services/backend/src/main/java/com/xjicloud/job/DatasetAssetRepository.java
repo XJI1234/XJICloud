@@ -11,4 +11,6 @@ public interface DatasetAssetRepository extends JpaRepository<DatasetAsset, UUID
     List<DatasetAsset> findByDatasetIdOrderByFileNameAsc(UUID datasetId);
 
     void deleteByJobId(UUID jobId);
+
+    void deleteByDatasetId(UUID datasetId);
 }

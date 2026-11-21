@@ -18,6 +18,14 @@ public interface TrainingJobRepository extends JpaRepository<TrainingJob, UUID> 
 
     Optional<TrainingJob> findByDatasetId(UUID datasetId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select job from TrainingJob job where job.datasetId = :datasetId")
+    Optional<TrainingJob> findForUpdateByDatasetId(@Param("datasetId") UUID datasetId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select job from TrainingJob job where job.projectId = :projectId order by job.createdAt desc")
+    List<TrainingJob> findForUpdateByProjectId(@Param("projectId") UUID projectId);
+
     List<TrainingJob> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
     List<TrainingJob> findAllByOrderByCreatedAtDesc();
