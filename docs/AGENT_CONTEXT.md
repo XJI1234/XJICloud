@@ -135,23 +135,23 @@ users 增加可空唯一 phone、email、organization、profile_completed_at。�
 
 ## 4. 训练流水线（图片 → 模型）
 
-用户侧「数据上传」主流程：浏览器归档图片并直传 OSS；上传完成仅使数据集就绪，用户显式开始训练后才入队由 GPU 算力容器处理。
+用户侧「数据上传」主流程：浏览器归档图片并直传 OSS；上传完成仅使数据集就绪，用户显式开始训练后才入队由 GPU 算力容器处理。维护细节见 [数据集与训练任务派发](DATASET_TRAINING_DISPATCH.md)。
 
 **「归档打包」含义（重要）：**
 - **不是** zip/tar 压缩包
-- **是** 浏览器端逻辑归档：`datasetArchive.ts` 过滤 JPG/PNG/WebP → 按 `webkitRelativePath` 排序 → 4 位序列重命名（`0001.jpg`…）→ 生成 `manifest.json` → 逐文件 presigned PUT 到 OSS
+- **是** 浏览器端逻辑归档：`dataset-archive.service.ts` 过滤 JPG/PNG/WebP → 按 `webkitRelativePath` 排序 → 4 位序列重命名（`0001.jpg`…）→ 生成 `manifest.json` → 逐文件 presigned PUT 到 OSS
 
 前端归档器会筛选 JPG/PNG/WebP；目前真云训练路径仅有 JPG/JPEG 验证证据，不据此承诺 PNG/WebP 可用。其他格式仍是真云路径待确认项。
 
 ```
 1. 用户选择文件夹（webkitdirectory，须先打开项目）
-   → src/utils/datasetArchive.ts 过滤 jpg/png/webp，重命名为 0001.jpg…
+   → dataset-archive.service.ts 过滤 jpg/png/webp，重命名为 0001.jpg…
    → 生成 manifest.json（version/imageCount/files[]：archivedName、originalName、contentType、sizeBytes）
 
 2. POST /api/v1/projects/{id}/datasets
    → 后端创建 Dataset(status=UPLOADING) 和资产记录，返回 datasetId 与 presigned PUT URL 列表
 
-3. 浏览器直传 OSS（src/api/datasets.ts putToOss，XHR 进度）
+3. 浏览器直传 OSS（xhr-object-storage，XHR 进度）
    → projects/{projectId}/datasets/{datasetId}/images/{archivedName} + manifest.json
 
 4. POST /api/v1/datasets/{datasetId}/complete
