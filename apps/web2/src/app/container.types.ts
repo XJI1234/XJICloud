@@ -9,6 +9,7 @@ import type { ModelAssetRepository } from '@/features/model-asset/domain/reposit
 import type { ViewerStoragePort } from '@/features/viewer/domain/repositories/viewer-storage.port'
 import type { EditorBridgePort } from '@/features/editor/domain/repositories/editor-bridge.port'
 import type { JobWatchHub } from '@/features/dataset-training/application/job-watch-hub'
+import type { ImageConversionPort } from '@/features/dataset-training/domain/repositories/image-conversion.port'
 
 export type Web2Container = {
   auth: AuthRepository
@@ -18,6 +19,7 @@ export type Web2Container = {
   jobs: TrainingJobRepository
   jobEvents: JobEventPort
   objectStorage: ObjectStoragePort
+  imageConversion: ImageConversionPort
   jobWatch: JobWatchHub
   models: ModelAssetRepository
   viewerStorage: ViewerStoragePort
