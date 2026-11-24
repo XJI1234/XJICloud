@@ -1,9 +1,11 @@
 package com.xjicloud.eci.lifecycle;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.eci.instance.EciInstanceService;
 import com.xjicloud.eci.instance.InstanceStatus;
 import com.xjicloud.eci.instance.dto.InstanceResponse;
 import com.xjicloud.eci.lifecycle.action.LifecycleActionService;
+import com.xjicloud.eci.oss.OssStorageService;
 import com.xjicloud.eci.task.EciTaskEntity;
 import com.xjicloud.eci.task.EciTaskService;
 import com.xjicloud.eci.task.TaskStatus;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
@@ -39,6 +42,8 @@ class StartupCompensationRunnerTest {
     private EciTaskService taskService;
     @Mock
     private LifecycleActionService lifecycleActionService;
+    @Mock
+    private OssStorageService ossStorageService;
 
     @Test
     void terminatedInstanceFailsTask() {
@@ -73,6 +78,46 @@ class StartupCompensationRunnerTest {
 
         verify(taskService).markSucceeded(taskId);
         verify(taskService, never()).onInstanceFailed(any(), any());
+    }
+
+    /** A model upload alone cannot prove training completed. */
+    @Test
+    void terminatedAfterCloudSucceededFailsWhenCompletionMarkerIsMissing() {
+        EciTaskEntity task = terminatedTaskWithDeclaredOutput();
+        when(ossStorageService.objectSize("output.ply")).thenReturn(1024L);
+        when(ossStorageService.objectSize("output.ply.completed")).thenReturn(-1L);
+
+        runStartupCompensation();
+
+        verify(taskService, never()).markSucceeded(task.getId());
+        verify(taskService).onInstanceFailed(task.getId(), "缺少训练正常完成证据: output.ply.completed");
+    }
+
+    /** A cleaned-up task can succeed once its declared evidence is confirmed. */
+    @Test
+    void terminatedAfterCloudSucceededMarksTaskSucceededWithConfirmedOutput() {
+        EciTaskEntity task = terminatedTaskWithDeclaredOutput();
+        when(ossStorageService.objectSize("output.ply")).thenReturn(1024L);
+        when(ossStorageService.objectSize("output.ply.completed")).thenReturn(48L);
+
+        runStartupCompensation();
+
+        verify(taskService).markSucceeded(task.getId());
+        verify(taskService, never()).onInstanceFailed(any(), any());
+    }
+
+    /** An unreadable marker leaves the task open for the watcher to retry. */
+    @Test
+    void terminatedAfterCloudSucceededDefersWhenCompletionMarkerIsUnavailable() {
+        EciTaskEntity task = terminatedTaskWithDeclaredOutput();
+        when(ossStorageService.objectSize("output.ply")).thenReturn(1024L);
+        when(ossStorageService.objectSize("output.ply.completed"))
+                .thenThrow(new IllegalStateException("OSS unavailable"));
+
+        runStartupCompensation();
+
+        verify(taskService, never()).markSucceeded(task.getId());
+        verify(taskService, never()).onInstanceFailed(eq(task.getId()), any());
     }
 
     @Test
@@ -175,8 +220,22 @@ class StartupCompensationRunnerTest {
         order.verify(instanceService).migrateLegacyCancelledTask(valid);
     }
 
+    /** Sets up a cleaned-up task with cloud success and declared output evidence. */
+    private EciTaskEntity terminatedTaskWithDeclaredOutput() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        EciTaskEntity task = runningTask(taskId, instanceId);
+        task.setEnvJson("{\"XJI_OUTPUT_OSS_KEY\":\"output.ply\","
+                + "\"XJI_COMPLETION_OSS_KEY\":\"output.ply.completed\"}");
+        when(taskService.findNonTerminalForCompensation()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(
+                instance(instanceId, taskId, InstanceStatus.TERMINATED, "Succeeded", null));
+        return task;
+    }
+
     private void runStartupCompensation() {
         new StartupCompensationRunner(instanceService, taskService, lifecycleActionService,
+                new TaskOutputEvidence(ossStorageService, new ObjectMapper()),
                 Clock.fixed(Instant.parse("2026-09-21T12:00:00Z"), ZoneOffset.UTC))
                 .run(new DefaultApplicationArguments(new String[0]));
     }
