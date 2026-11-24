@@ -3,6 +3,7 @@ package com.xjicloud.eci.task;
 import com.xjicloud.eci.common.BusinessException;
 import com.xjicloud.eci.instance.EciInstanceService;
 import com.xjicloud.eci.instance.dto.InstanceResponse;
+import com.xjicloud.eci.provider.CloudProviders;
 import com.xjicloud.eci.provider.EciProvider;
 import com.xjicloud.eci.task.dto.TaskLogResponse;
 import org.springframework.http.HttpStatus;
@@ -26,6 +27,13 @@ public class EciTaskLogService {
     private final EciTaskRepository taskRepository;
     private final EciInstanceService instanceService;
     private final EciProvider eciProvider;
+    /** provider 路由；单测直接构造时为 null，回退到 {@link #eciProvider}。 */
+    private CloudProviders cloudProviders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCloudProviders(CloudProviders cloudProviders) {
+        this.cloudProviders = cloudProviders;
+    }
 
     public EciTaskLogService(
             EciTaskRepository taskRepository,
@@ -74,8 +82,9 @@ public class EciTaskLogService {
 
         String content;
         try {
-            String fetched = eciProvider.fetchContainerLog(
-                    instance.cloudInstanceId(), lines, instanceService.getRegionId(instance.id()));
+            String fetched = (cloudProviders == null ? eciProvider : cloudProviders.forName(task.getProvider()))
+                    .fetchContainerLog(instance.cloudInstanceId(), lines,
+                            instanceService.getRegionId(instance.id()));
             content = fetched == null ? "" : fetched;
         } catch (Exception ex) {
             content = "fetchContainerLog failed: "

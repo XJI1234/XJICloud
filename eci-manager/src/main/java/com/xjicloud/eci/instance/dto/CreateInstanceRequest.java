@@ -1,5 +1,6 @@
 package com.xjicloud.eci.instance.dto;
 
+import com.xjicloud.eci.provider.AutodlDeploymentSpec;
 import java.util.List;
 import java.util.Map;
 
@@ -8,6 +9,10 @@ import java.util.Map;
  */
 public class CreateInstanceRequest {
 
+    /** 云服务：ECI（省略时）或 AUTODL。 */
+    private String provider;
+    /** {@code provider=AUTODL} 时的官方 container_template 参数。 */
+    private AutodlDeploymentSpec autodl;
     /** 显示名称；未传则自动生成 demo-xxxxxxxx。 */
     private String name;
     /** 容器镜像；未传则用默认镜像。 */
@@ -33,6 +38,22 @@ public class CreateInstanceRequest {
     private List<String> command;
     /** 可选；覆盖镜像 CMD。 */
     private List<String> args;
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public void setProvider(String provider) {
+        this.provider = provider;
+    }
+
+    public AutodlDeploymentSpec getAutodl() {
+        return autodl;
+    }
+
+    public void setAutodl(AutodlDeploymentSpec autodl) {
+        this.autodl = autodl;
+    }
 
     public String getName() {
         return name;

@@ -7,8 +7,11 @@ import { CONTAINER_KEY } from '@/shared/di'
 import UploadView from './UploadView.vue'
 
 // Mount the actual upload page with an isolated HTTP boundary.
-async function mountDatasetPage(status: 'UPLOADING' | 'READY' | 'EMPTY') {
+async function mountDatasetPage(status: 'UPLOADING' | 'READY' | 'EMPTY', options: { trainingRejection?: string } = {}) {
   const requests: Array<{ path: string; method: string }> = []
+  const bodies: Array<{ path: string; body: string | null }> = []
+  const jsonResponse = (data: unknown, status = 200, message: string | null = null) =>
+    new Response(JSON.stringify({ success: status < 400, message, data }), { status, headers: { 'Content-Type': 'application/json' } })
   let state = status
   let releaseUpload!: () => void
   const uploadBlocked = new Promise<void>(resolve => { releaseUpload = resolve })
@@ -16,6 +19,7 @@ async function mountDatasetPage(status: 'UPLOADING' | 'READY' | 'EMPTY') {
     const path = new URL(String(input), 'http://local.test').pathname
     const method = init?.method ?? 'GET'
     requests.push({ path, method })
+    bodies.push({ path, body: typeof init?.body === 'string' ? init.body : null })
     let data: unknown = null
     if (path === '/api/v1/projects') {
       data = [{ id: 'project-1', name: 'Project', createdAt: '2026-01-01T00:00:00Z' }]
@@ -31,6 +35,9 @@ async function mountDatasetPage(status: 'UPLOADING' | 'READY' | 'EMPTY') {
       state = 'READY'
       data = { id: 'dataset-1', status: 'READY' }
     } else if (path === '/api/v1/datasets/dataset-1/training' && method === 'POST') {
+      if (options.trainingRejection) {
+        return jsonResponse(null, 409, options.trainingRejection)
+      }
       state = 'READY'
       data = { id: 'job-1', projectId: 'project-1', datasetId: 'dataset-1', status: 'QUEUED' }
     } else {
@@ -54,7 +61,7 @@ async function mountDatasetPage(status: 'UPLOADING' | 'READY' | 'EMPTY') {
   await router.push('/')
   await router.isReady()
   app.mount(root)
-  return { app, root, requests, releaseUpload }
+  return { app, root, requests, bodies, releaseUpload }
 }
 
 // Locate a visible button by the user-facing Chinese action.
@@ -112,6 +119,62 @@ describe('dataset and training page', () => {
       expect(start).toBeTruthy()
       start!.click()
       await vi.waitFor(() => expect(requests).toContainEqual({ path: '/api/v1/datasets/dataset-1/training', method: 'POST' }))
+    } finally {
+      app.unmount()
+    }
+  })
+})
+
+describe('dataset training entry cloud selection', () => {
+  it('submits Aliyun by default from the existing start action', async () => {
+    const { app, root, bodies } = await mountDatasetPage('READY')
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('My photos'))
+      button(root, '开始训练')!.click()
+      await vi.waitFor(() => expect(bodies).toContainEqual({
+        path: '/api/v1/datasets/dataset-1/training',
+        body: JSON.stringify({ provider: 'ALIYUN' }),
+      }))
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('submits the AutoDL selection made for this execution', async () => {
+    const { app, root, bodies } = await mountDatasetPage('READY')
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('My photos'))
+      const select = root.querySelector('select') as HTMLSelectElement
+      select.value = 'AUTODL'
+      select.dispatchEvent(new Event('change'))
+      await vi.waitFor(() => expect(select.value).toBe('AUTODL'))
+      button(root, '开始训练')!.click()
+      await vi.waitFor(() => expect(bodies).toContainEqual({
+        path: '/api/v1/datasets/dataset-1/training',
+        body: JSON.stringify({ provider: 'AUTODL' }),
+      }))
+    } finally {
+      app.unmount()
+    }
+  })
+
+  it('shows a rejected AutoDL submission without reporting a queued execution', async () => {
+    const rejection = 'AutoDL 私有云不可用：未配置访问凭据'
+    const { app, root, requests, bodies } = await mountDatasetPage('READY', { trainingRejection: rejection })
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('My photos'))
+      const select = root.querySelector('select') as HTMLSelectElement
+      select.value = 'AUTODL'
+      select.dispatchEvent(new Event('change'))
+      button(root, '开始训练')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain(rejection))
+      expect(root.textContent).not.toContain('排队中')
+      expect(root.textContent).toContain('未训练')
+      expect(bodies).toContainEqual({
+        path: '/api/v1/datasets/dataset-1/training',
+        body: JSON.stringify({ provider: 'AUTODL' }),
+      })
+      expect(requests.filter(request => request.path === '/api/v1/projects/project-1/datasets')).toHaveLength(1)
     } finally {
       app.unmount()
     }

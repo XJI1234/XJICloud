@@ -78,6 +78,10 @@ public class EciTaskEntity {
     @Column
     private String envJson;
 
+    /** 云服务：ECI（旧行为）或 AUTODL；旧行为空按 ECI。 */
+    @Column(name = "provider", length = 32)
+    private String provider;
+
     @Column(length = 1024)
     private String failureReason;
 
@@ -246,6 +250,14 @@ public class EciTaskEntity {
 
     public void setEnvJson(String envJson) {
         this.envJson = envJson;
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public void setProvider(String provider) {
+        this.provider = provider;
     }
 
     public String getFailureReason() {

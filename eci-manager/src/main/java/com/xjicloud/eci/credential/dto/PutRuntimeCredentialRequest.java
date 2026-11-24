@@ -8,6 +8,8 @@ public class PutRuntimeCredentialRequest {
     private String resource;
     private String accessKeyId;
     private String accessKeySecret;
+    /** {@code resource=AUTODL} 时的单个 Token；其他 resource 忽略。 */
+    private String token;
 
     public String getResource() {
         return resource;
@@ -31,5 +33,13 @@ public class PutRuntimeCredentialRequest {
 
     public void setAccessKeySecret(String accessKeySecret) {
         this.accessKeySecret = accessKeySecret;
+    }
+
+    public String getToken() {
+        return token;
+    }
+
+    public void setToken(String token) {
+        this.token = token;
     }
 }

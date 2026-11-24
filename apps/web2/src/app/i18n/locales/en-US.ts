@@ -229,6 +229,11 @@ export default {
     eyebrow: 'Training Jobs',
     title: 'Datasets and Training',
     refresh: 'Refresh',
+    providerLabel: 'Cloud service',
+    provider: {
+      aliyun: 'Aliyun',
+      autodl: 'AutoDL',
+    },
     openProjectFirst: 'Open a project to view training jobs.',
     noJobs: 'No datasets yet.',
     loadJobsFailed: 'Failed to load training jobs',

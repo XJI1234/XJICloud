@@ -45,32 +45,30 @@ public class TrainingDispatchService {
     private final JobProgressSseService sse;
     private final ResourceLoader resources;
     private final TransactionTemplate tx;
+    private final TrainingCloudDefaultsReader cloudDefaults;
     @Autowired
     public TrainingDispatchService(TrainingJobRepository jobs, DatasetAssetRepository assets,
             RedisQueueService queue, EciManagerClient eci, OssStorageService oss,
             EciManagerProperties properties, JobProgressSseService sse,
             Map<String, ResourceLoader> resourceLoaders, PlatformTransactionManager transactions,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate, TrainingCloudDefaultsReader cloudDefaults) {
         this(jobs, assets, queue, eci, oss, properties, sse,
                 resourceLoaders.values().stream().filter(r -> !(r instanceof ApplicationContext)).findFirst()
-                        .orElseGet(DefaultResourceLoader::new), new TransactionTemplate(transactions));
+                        .orElseGet(DefaultResourceLoader::new), new TransactionTemplate(transactions), cloudDefaults);
         TrainingJobSchemaUpgrade.applyH2LegacyEvidenceBackfill(jdbcTemplate, transactions);
     }
-    public TrainingDispatchService(TrainingJobRepository jobs, DatasetAssetRepository assets,
-            RedisQueueService queue, EciManagerClient eci, OssStorageService oss,
-            EciManagerProperties properties, JobProgressSseService sse) {
-        this(jobs, assets, queue, eci, oss, properties, sse, new DefaultResourceLoader(), null);
-    }
-    private TrainingDispatchService(TrainingJobRepository jobs, DatasetAssetRepository assets,
+    TrainingDispatchService(TrainingJobRepository jobs, DatasetAssetRepository assets,
             RedisQueueService queue, EciManagerClient eci, OssStorageService oss, EciManagerProperties properties,
-            JobProgressSseService sse, ResourceLoader resources, TransactionTemplate tx) {
+            JobProgressSseService sse, ResourceLoader resources, TransactionTemplate tx,
+            TrainingCloudDefaultsReader cloudDefaults) {
         this.jobs = jobs; this.assets = assets; this.queue = queue; this.eci = eci; this.oss = oss;
         this.properties = properties; this.sse = sse; this.resources = resources; this.tx = tx;
+        this.cloudDefaults = cloudDefaults;
     }
     public void dispatchNext() {
         UUID id = queue.dequeueBlocking(QUEUE_WAIT_SECONDS);
         if (id == null) return;
-        if (!properties.hasApiKey() || properties.trainingImage().isBlank()) {
+        if (!properties.hasApiKey()) {
             transact(() -> {
                 TrainingJob job = locked(id);
                 Instant now = Instant.now();
@@ -78,7 +76,7 @@ public class TrainingDispatchService {
                     job.setDispatchEnqueuedAt(null);
                     job.setDispatchNextAttemptAt(now.plus(RETRY_BACKOFF));
                     job.setMessage(job.getStatus() == JobStatus.CANCELLED
-                            ? "等待 ECI 配置以完成取消收敛" : "派发配置缺失，任务等待重试");
+                            ? "等待 eci-manager 配置以完成取消收敛" : "eci-manager 配置缺失，任务等待重试");
                     save(job, now);
                 }
                 return null;
@@ -97,7 +95,7 @@ public class TrainingDispatchService {
             String output = job.getOutputOssKey();
             if (output == null || output.isBlank()) {
                 if (job.getDatasetId() == null) throw new IllegalStateException("训练任务缺少数据集");
-                output = oss.buildOutputKey(job.getProjectId(), job.getDatasetId(), id);
+                output = oss.buildOutputKey(job.getProjectId(), job.getDatasetId(), id, job.getClientRequestId());
                 job.setOutputOssKey(output);
             }
             UUID token = UUID.randomUUID();
@@ -105,8 +103,9 @@ public class TrainingDispatchService {
             job.setDispatchNextAttemptAt(null);
             save(job, now);
             List<String> inputs = assets.findByDatasetIdOrderByFileNameAsc(job.getDatasetId()).stream().map(DatasetAsset::getOssKey).toList();
+            TrainingProvider provider = job.getProvider() == null ? TrainingProvider.ALIYUN : job.getProvider();
             return new DispatchClaim(id, job.getDispatchAttempt(), job.getClientRequestId(), token, inputs, output,
-                    previousRequestSentAt);
+                    previousRequestSentAt, provider);
         });
         if (claim == null) return;
         List<String> args;
@@ -123,17 +122,20 @@ public class TrainingDispatchService {
             retry(claim, false);
             return;
         }
+        EciManagerTaskRequest request;
+        try {
+            request = buildTaskRequest(claim, args);
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            log.warn("Training dispatch defaults unavailable for job {} ({})", id, ex.getMessage());
+            retry(claim, false, "默认配置不可用: " + ex.getMessage());
+            return;
+        }
         TrainingJobProgress requestProgress = markCreateRequestSent(claim);
         if (requestProgress == null) return;
         requestProgress.publish(sse);
         EciManagerTaskResponse response;
         try {
-            response = eci.createTask(new EciManagerTaskRequest("training-" + id.toString().substring(0, 8) + "-" + claim.attempt(),
-                    properties.trainingImage().trim(), List.of("/opt/3dgs/docker/entrypoint.sh"), args, 16.0, 60.0, 1,
-                    "ecs.gn7i-c16g1.4xlarge", null, "8Gi", "Never", 21600,
-                    Map.of("ROOT_DIR", "/data", "BUILDING", "job-" + id, "MAX_STEPS", "15000", "DATA_FACTOR", "1",
-                            "PACKED", "1", "ANTIALIASED", "1", "MAX_LONG_EDGE", "2048", "EXPECTED_DRIVER_MAJOR", "550"),
-                    claim.clientRequestId(), new EciManagerTaskRequest.Storage("keys", claim.inputKeys(), claim.outputOssKey())));
+            response = eci.createTask(request);
         } catch (RuntimeException ex) {
             log.warn("ECI dispatch failed for training job {} ({})", id, ex.getClass().getSimpleName());
             retry(claim, true);
@@ -232,7 +234,45 @@ public class TrainingDispatchService {
             if (progress != null) progress.publish(sse);
         }
     }
+    /** 按 job 的 provider 组装请求：阿里云用 ECI 规格默认值，AutoDL 用官方 container_template 默认值。 */
+    private EciManagerTaskRequest buildTaskRequest(DispatchClaim claim, List<String> args) {
+        String name = "training-" + claim.jobId().toString().substring(0, 8) + "-" + claim.attempt();
+        Map<String, String> env = Map.of("ROOT_DIR", "/data", "BUILDING", "job-" + claim.jobId(),
+                "MAX_STEPS", "15000", "DATA_FACTOR", "1", "PACKED", "1", "ANTIALIASED", "1",
+                "MAX_LONG_EDGE", "2048", "EXPECTED_DRIVER_MAJOR", "550");
+        EciManagerTaskRequest.Storage storage =
+                new EciManagerTaskRequest.Storage("keys", claim.inputKeys(), claim.outputOssKey());
+        if (claim.provider() == TrainingProvider.AUTODL) {
+            TrainingCloudDefaultsReader.AutodlDefaults defaults = cloudDefaults.autodl();
+            return new EciManagerTaskRequest(name, defaults.imageUuid(),
+                    List.of("/opt/3dgs/docker/entrypoint.sh"), args, null, null, null, null, null, null,
+                    "Never", defaults.maxRuntimeSeconds(), env, claim.clientRequestId(), storage,
+                    TrainingProvider.AUTODL.name(),
+                    new EciManagerTaskRequest.Autodl(defaults.imageUuid(), defaults.gpuNameSet(),
+                            defaults.cudaVersion(), defaults.gpuCount(), defaults.cpuNumFrom(), defaults.cpuNumTo(),
+                            defaults.memorySizeFromGiB(), defaults.memorySizeToGiB(), defaults.priceFromMilli(),
+                            defaults.priceToMilli(), defaults.deploymentType(), defaults.reuseContainer()));
+        }
+        if (properties.trainingImage().isBlank()) {
+            throw new IllegalStateException("ECI 训练镜像未配置（XJICLOUD_ECI_MANAGER_TRAINING_IMAGE）");
+        }
+        TrainingCloudDefaultsReader.AliyunDefaults defaults = cloudDefaults.aliyun();
+        return new EciManagerTaskRequest(name, properties.trainingImage().trim(),
+                List.of("/opt/3dgs/docker/entrypoint.sh"), args, defaults.cpu(), defaults.memoryGib(),
+                defaults.gpu(), defaults.instanceType(), blankToNull(defaults.imageSnapshotId()),
+                defaults.shmSize(), "Never", defaults.maxRuntimeSeconds(), env, claim.clientRequestId(), storage,
+                TrainingProvider.ALIYUN.name(), null);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
     private void retry(DispatchClaim claim, boolean requestMayHaveBeenAccepted) {
+        retry(claim, requestMayHaveBeenAccepted, null);
+    }
+
+    private void retry(DispatchClaim claim, boolean requestMayHaveBeenAccepted, String reason) {
         transact(() -> {
             TrainingJob job = locked(claim.jobId());
             if (job == null || job.getDispatchAttempt() != claim.attempt()
@@ -248,7 +288,7 @@ public class TrainingDispatchService {
             job.setDispatchEnqueuedAt(null);
             boolean retry = dispatchable(job);
             job.setDispatchNextAttemptAt(retry ? now.plus(RETRY_BACKOFF) : null);
-            if (retry) job.setMessage(job.getStatus() == JobStatus.CANCELLED
+            if (retry) job.setMessage(reason != null ? reason : job.getStatus() == JobStatus.CANCELLED
                     ? "正在确认并取消 ECI 任务" : "派发暂不可用，稍后重试");
             save(job, now);
             return null;
@@ -315,6 +355,12 @@ public class TrainingDispatchService {
                 job.setMessage("算力容器已开始训练");
             }
             case "SUCCEEDED" -> {
+                // 本次执行正常退出还不够：云资源清理未确认时不得显示最终成功。
+                if (!job.isEciCleanupConfirmed()) {
+                    job.setStage("cleaning");
+                    job.setMessage("训练结束，正在确认云资源清理");
+                    return;
+                }
                 job.setStatus(JobStatus.COMPLETED);
                 job.setProgress(100);
                 job.setStage("completed");
@@ -377,5 +423,6 @@ public class TrainingDispatchService {
     private <T> T transact(Supplier<T> action) { return tx == null ? action.get() : tx.execute(status -> action.get()); }
     private record DispatchResult(boolean orphaned, TrainingJobProgress progress) { }
     private record DispatchClaim(UUID jobId, int attempt, String clientRequestId, UUID claimToken,
-            List<String> inputKeys, String outputOssKey, Instant previousRequestSentAt) { }
+            List<String> inputKeys, String outputOssKey, Instant previousRequestSentAt,
+            TrainingProvider provider) { }
 }

@@ -19,6 +19,8 @@ import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -273,6 +275,29 @@ public class OssStorageService {
                     .build();
             PresignedGetObjectRequest presigned = clients.presigner().presignGetObject(presignRequest);
             return presigned.url().toString();
+        });
+    }
+
+    /**
+     * HEAD 对象，返回字节数；对象不存在返回 -1。
+     * <p>
+     * OSS 未就绪时抛 {@link IllegalStateException}，调用方据此区分「无法确认」与「产物缺失」。
+     */
+    public long objectSize(String ossKey) {
+        return coordinate(() -> {
+            ActiveClients clients = requireReady();
+            try {
+                HeadObjectResponse response = clients.client().headObject(HeadObjectRequest.builder()
+                        .bucket(clients.bucket())
+                        .key(ossKey)
+                        .build());
+                return response.contentLength() == null ? 0L : response.contentLength();
+            } catch (S3Exception ex) {
+                if (ex.statusCode() == 404) {
+                    return -1L;
+                }
+                throw ex;
+            }
         });
     }
 

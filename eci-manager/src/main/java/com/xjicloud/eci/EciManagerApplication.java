@@ -1,5 +1,6 @@
 package com.xjicloud.eci;
 
+import com.xjicloud.eci.config.AutodlProperties;
 import com.xjicloud.eci.config.CloudResourceConfigService;
 import com.xjicloud.eci.config.CloudResourceConfigSnapshot;
 import com.xjicloud.eci.config.EciProperties;
@@ -26,10 +27,11 @@ import java.util.function.Supplier;
  * ECI 容器管理 Demo 启动入口。
  * <p>
  * 排除默认 {@link UserDetailsServiceAutoConfiguration}，本服务仅使用 Api-Key，不使用表单/内存用户。
- * {@link EnableConfigurationProperties} 同时注册 {@link EciProperties} 与 {@link OssProperties}（{@code eci.oss.*}）。
+ * {@link EnableConfigurationProperties} 同时注册 {@link EciProperties}、{@link OssProperties}（{@code eci.oss.*}）
+ * 与 {@link AutodlProperties}（{@code eci.autodl.*}）。
  */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
-@EnableConfigurationProperties({EciProperties.class, OssProperties.class})
+@EnableConfigurationProperties({EciProperties.class, OssProperties.class, AutodlProperties.class})
 public class EciManagerApplication {
 
     public static void main(String[] args) {

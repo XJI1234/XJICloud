@@ -13,7 +13,7 @@ import zipfile
 
 ROOT = pathlib.Path(os.environ.get("ROOT_DIR", "/data"))
 BUILDING = os.environ.get("BUILDING", "新文科楼")
-SCRIPTS = pathlib.Path("/opt/3dgs/scripts")
+SCRIPTS = pathlib.Path(os.environ.get("XJI_SCRIPTS_DIR", "/opt/3dgs/scripts"))
 
 
 def log(msg: str) -> None:
@@ -96,6 +96,8 @@ def put_ply(local: pathlib.Path) -> None:
         raise SystemExit("XJI_OUTPUT_UPLOAD_URL 为空")
     if not local.is_file():
         raise SystemExit(f"没有产出物: {local}")
+    if local.stat().st_size <= 0:
+        raise SystemExit(f"产出物为空: {local}")
     log(f"PUT {local} ({local.stat().st_size} bytes)")
     req = urllib.request.Request(
         url,
@@ -105,6 +107,22 @@ def put_ply(local: pathlib.Path) -> None:
     )
     with urllib.request.urlopen(req, timeout=600) as resp:
         log(f"PUT status={getattr(resp, 'status', '?')}")
+
+
+def upload_completion() -> None:
+    """正常完成标记：产物之后最后写，服务端据此区分“上传过”和“本次正常跑完”。"""
+    url = os.environ.get("XJI_COMPLETION_UPLOAD_URL")
+    if not url:
+        log("XJI_COMPLETION_UPLOAD_URL 为空，跳过完成标记")
+        return
+    payload = json.dumps(
+        {"taskId": os.environ.get("XJI_TASK_ID", ""), "result": "success"}, ensure_ascii=False
+    ).encode()
+    req = urllib.request.Request(
+        url, data=payload, method="PUT", headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        log(f"completion PUT status={getattr(resp, 'status', '?')}")
 
 
 def main() -> int:
@@ -123,10 +141,20 @@ def main() -> int:
         train_rc = exc.returncode
         log(f"train exit={train_rc}, trying ply fallback")
 
+    if train_rc != 0:
+        # 诊断产物：允许上传供排查（spec.md 允许），但绝不写完成标记，本次执行仍判定为失败。
+        try:
+            diagnostic = ensure_export_ply()
+            put_ply(diagnostic)
+            log(f"诊断产物已上传: {diagnostic}（仅用于排查，结果仍为失败）")
+        except SystemExit as exc:
+            log(f"诊断产物未上传: {exc}")
+        log(f"训练失败: train exit={train_rc}；结果判定为失败")
+        return train_rc
+
     export_path = ensure_export_ply()
     put_ply(export_path)
-    if train_rc != 0:
-        log(f"warning: train exited {train_rc} but ply uploaded from {export_path}")
+    upload_completion()
     return 0
 
 

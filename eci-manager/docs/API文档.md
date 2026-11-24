@@ -523,7 +523,7 @@ GPU 示例（贵、看库存；测完必须删）：
 
 ## 5. 当前云钥与 HTTP Api-Key — **已实现**
 
-8081 每种阿里云资源只持有**一把当前 AccessKey**（`ECI_OPENAPI` / `OSS`），可通过 GET/PUT 热切、落盘、测通；以下云当前钥语义与 HTTP Api-Key 配置鉴权相互独立。
+8081 每种资源只持有**一把当前凭据**：`ECI_OPENAPI` / `OSS` 为成对 AccessKey，`AUTODL` 为单个 Token（AutoDL 私有云弹性部署 API），可通过 GET/PUT 热切、落盘、测通；以下凭据语义与 HTTP Api-Key 配置鉴权相互独立。
 
 - 8081 不提供多钥目录或按 id 选钥。主后端 8080 已维护统一 AK 目录，并通过本节接口测试和推送选用的当前钥，见[云访问密钥管理说明](./云访问密钥管理说明.md)。
 - GET / 响应 / 日志**永不返回 SK**（只给 `accessKeyHint`）。
@@ -550,6 +550,11 @@ GPU 示例（贵、看库存；测完必须删）：
         "configured": true,
         "accessKeyHint": "LTAI****ss01",
         "mode": "STATIC_AK"
+      },
+      "AUTODL": {
+        "configured": true,
+        "accessKeyHint": "auto****1234",
+        "mode": "TOKEN"
       }
     }
   }
@@ -559,9 +564,9 @@ GPU 示例（贵、看库存；测完必须删）：
 | 字段 | 说明 |
 |------|------|
 | `mock` | 当前是否 `eci.mock=true` |
-| `resources.*.configured` | 该 resource 是否已有成对当前钥 |
-| `resources.*.accessKeyHint` | `CredentialHint.mask(id)`；未配置为 `""` |
-| `resources.*.mode` | `MOCK`（仅 ECI 且 mock）/ `STATIC_AK` / 当前钥为空时的 `INSTANCE_PROFILE` 或 `DEFAULT_CHAIN` |
+| `resources.*.configured` | 该 resource 是否已有当前凭据（ECI/OSS 需成对；AUTODL 需非空 Token） |
+| `resources.*.accessKeyHint` | 脱敏提示 `CredentialHint.mask(凭据)`；未配置为 `""`；AUTODL 为脱敏 Token |
+| `resources.*.mode` | `MOCK`（仅 ECI 且 mock）/ `STATIC_AK` / `TOKEN`（AUTODL）/ 当前钥为空时的 `INSTANCE_PROFILE` 或 `DEFAULT_CHAIN` |
 
 ### 5.2 设置当前钥并热切换
 
@@ -577,10 +582,13 @@ GPU 示例（贵、看库存；测完必须删）：
 
 | 规则 | 结果 |
 |------|------|
-| `resource` 必填，值为 `ECI_OPENAPI` 或 `OSS` | 未知 / 空 → **400** |
-| `accessKeyId` 与 `accessKeySecret` 必须**成对非空** | 只传一个 → **400**「必须成对非空」 |
-| 成功 | 覆盖该 resource 当前钥、落盘、只重建该客户端；返回与 GET 相同结构 |
+| `resource` 必填，值为 `ECI_OPENAPI` / `OSS` / `AUTODL` | 未知 / 空 → **400** |
+| `accessKeyId` 与 `accessKeySecret` 必须**成对非空**（ECI / OSS） | 只传一个 → **400**「必须成对非空」 |
+| `resource=AUTODL` 必须带 `token` | 缺失 / 空白 → **400**「token 必填」 |
+| 成功 | 覆盖该 resource 当前凭据、落盘、热切；返回与 GET 相同结构 |
 | Mock 下 PUT ECI | 仍落盘，**不**建阿里云客户端 |
+
+AutoDL 单 Token 不缓存云客户端：每次调云现读库中当前 Token，PUT 后立即对创建、查询、取消与清理生效。API HOST 由 `eci.autodl.base-url`（`ECI_AUTODL_BASE_URL`）单独配置，与 Token 分开管理；未配置时不猜地址。
 
 热切 ECI **不**取消已有任务；之后的 create/describe/delete 用新钥。切账号前应清旧账号实例。选钥不改 region / vswitch / sg / OSS endpoint。
 
@@ -601,6 +609,8 @@ GPU 示例（贵、看库存；测完必须删）：
 - 只传其中一个 → **400**「必须成对非空」。
 - `ECI_OPENAPI` 且 `eci.mock=true` → **400**，一次探测都不发。
 - `OSS` 且未配 endpoint 或 bucket → **400**。
+- `AUTODL` 且未配 `eci.autodl.base-url` → **400**「服务地址未配置」。
+- `AUTODL` 未传草稿且当前 Token 为空 → **400**「当前 Token 未配置」。
 
 HTTP 分层：
 
@@ -622,7 +632,9 @@ HTTP 分层：
 
 失败探测：`ok=false`，`detail` 为可读原因，仍无 SK。
 
-探测只走 STATIC_AK（禁止 IMDS / 默认链）：ECI 为临时 `DescribeContainerGroups` Limit=1；OSS 为临时 S3 `ListObjectsV2 maxKeys=1`（endpoint/bucket 仍来自 `eci.oss.*`）。CI / `mvn test` 不连真云。
+探测只走 STATIC_AK（禁止 IMDS / 默认链）：ECI 为临时 `DescribeContainerGroups` Limit=1；OSS 为临时 S3 `ListObjectsV2 maxKeys=1`（endpoint/bucket 仍来自 `eci.oss.*`）。
+
+AUTODL 探测只用官方只读接口 `POST /api/v1/dev/deployment/list`（`page_index=1`、`page_size=1`），**不创建任何计费资源**；`Authorization` 头传草稿或当前 Token。有效 Token（HTTP 200 且 `code=Success`）→ `ok=true`；401/403 → `ok=false` +「Token 无效或权限不足」；连不上或超时 → `ok=false` +「连接失败」；响应非 JSON 或 `code!=Success` 同样如实返回原因。CI / `mvn test` 只连本机假服务，不连真云。
 
 #### curl 示例（占位符，勿把 SK 写入文档）
 
@@ -643,6 +655,18 @@ curl -s -X POST "$BASE/api/v1/eci/runtime-credentials/test" \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: $ECI_API_KEY" \
   -d '{"resource":"OSS","accessKeyId":"<AccessKeyId>","accessKeySecret":"<AccessKeySecret>"}'
+
+# AutoDL：先在 env/yml 配 ECI_AUTODL_BASE_URL，再保存 Token（PUT 后热生效）
+curl -s -X PUT "$BASE/api/v1/eci/runtime-credentials" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $ECI_API_KEY" \
+  -d '{"resource":"AUTODL","token":"<AutoDL-Token>"}'
+
+# 测已保存 Token（只读列部署，不建资源）
+curl -s -X POST "$BASE/api/v1/eci/runtime-credentials/test" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $ECI_API_KEY" \
+  -d '{"resource":"AUTODL"}'
 ```
 
 Mock 下 `resource=ECI_OPENAPI` 的 test 期望 **400**。真云测 ECI 须 `eci.mock=false`，属手工步骤，**不进** `mvn test`。
@@ -753,8 +777,8 @@ curl -s -X DELETE "$BASE/api/v1/eci/instances/<INSTANCE_ID>" \
 | 云侧 Succeeded/Failed 后自动删 + 任务终态 | 后台轮询 | **已实现** |
 | `maxRuntimeSec` 超时强制删 | 后台 | **已实现** |
 | Mock 时间触发终态自动删 | `mock-auto-complete-sec` | **已实现** |
-| 当前云钥 GET/PUT | `/api/v1/eci/runtime-credentials` | **已实现**（每 resource 一把当前钥） |
-| 测通草稿或当前钥 | `POST /runtime-credentials/test` | **已实现**（CI 不连真云） |
+| 当前凭据 GET/PUT | `/api/v1/eci/runtime-credentials` | **已实现**（每 resource 一把当前凭据；`AUTODL` 为单 Token） |
+| 测通草稿或当前凭据 | `POST /runtime-credentials/test` | **已实现**（CI 不连真云） |
 | HTTP Api-Key 配置鉴权 | `eci.api-key` / `ECI_API_KEY` + `X-Api-Key` | **已实现** |
 | 8081 多钥目录 / 按 id 选钥 | — | 由主后端 8080 提供，8081 只保存当前钥 |
 

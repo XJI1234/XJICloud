@@ -75,7 +75,7 @@ class DatasetDeleteRetryRaceTest {
                 "projects/" + call.getArgument(0) + "/datasets/" + call.getArgument(1) + "/");
         when(oss.buildDatasetImageKey(any(UUID.class), any(UUID.class), anyString())).thenAnswer(call ->
                 "projects/" + call.getArgument(0) + "/datasets/" + call.getArgument(1) + "/images/" + call.getArgument(2));
-        when(oss.buildOutputKey(any(UUID.class), any(UUID.class), any(UUID.class))).thenReturn("output.ply");
+        when(oss.buildOutputKey(any(UUID.class), any(UUID.class), any(UUID.class), anyString())).thenReturn("output.ply");
         when(oss.presignPutUrl(anyString(), anyString())).thenReturn("https://storage.invalid/upload");
         doAnswer(call -> { String prefix = call.getArgument(0); objects.removeIf(key -> key.startsWith(prefix)); return null; })
                 .when(oss).deletePrefix(anyString());

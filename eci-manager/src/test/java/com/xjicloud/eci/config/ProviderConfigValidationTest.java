@@ -1,6 +1,8 @@
 package com.xjicloud.eci.config;
 
 import com.xjicloud.eci.credential.AliyunResource;
+import com.xjicloud.eci.credential.AutodlCredentialTester;
+import com.xjicloud.eci.credential.RecordingAutodlCredentialProbe;
 import com.xjicloud.eci.credential.RecordingRuntimeCredentialProbe;
 import com.xjicloud.eci.credential.RuntimeCredentialEntity;
 import com.xjicloud.eci.credential.RuntimeCredentialRepository;
@@ -160,7 +162,8 @@ class ProviderConfigValidationTest {
         ObjectProvider<OssStorageService> ossStorage = mock(ObjectProvider.class);
         RuntimeCredentialService service = new RuntimeCredentialService(
                 repository, properties, new OssProperties(), eciProvider, ossStorage,
-                new RuntimeCredentialTester(properties, new OssProperties(), new RecordingRuntimeCredentialProbe()));
+                new RuntimeCredentialTester(properties, new OssProperties(), new RecordingRuntimeCredentialProbe()),
+                new AutodlCredentialTester(new AutodlProperties(), new RecordingAutodlCredentialProbe()));
 
         new ProviderConfig().eciProvider(properties, service);
 

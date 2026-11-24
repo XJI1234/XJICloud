@@ -217,8 +217,9 @@ public class OssStorageService {
         return buildDatasetPrefix(projectId, datasetId) + "images/" + archivedName;
     }
 
-    public String buildOutputKey(UUID projectId, UUID datasetId, UUID jobId) {
-        return buildDatasetPrefix(projectId, datasetId) + "jobs/" + jobId + "/model.ply";
+    /** 本次执行的训练产物路径：按执行身份隔离，旧执行产物不能成为新执行的证据或交付物。 */
+    public String buildOutputKey(UUID projectId, UUID datasetId, UUID jobId, String executionId) {
+        return buildDatasetPrefix(projectId, datasetId) + "jobs/" + jobId + "/" + executionId + "/model.ply";
     }
 
     private OssRuntimeConfig loadRuntimeConfig() {

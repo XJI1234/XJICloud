@@ -21,6 +21,7 @@ import com.xjicloud.admin.EciManagerTaskResponse;
 import com.xjicloud.auth.UserAccount;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.EciManagerProperties;
+import com.xjicloud.job.dto.JobResponse;
 import com.xjicloud.oss.OssStorageService;
 import com.xjicloud.project.ProjectService;
 import com.xjicloud.queue.RedisQueueService;
@@ -45,6 +46,7 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.test.context.TestPropertySource;
@@ -56,7 +58,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 @DataJpaTest
-@Import({TrainingDispatchService.class, TrainingJobService.class})
+@Import({TrainingDispatchService.class, TrainingJobService.class, TrainingCloudDefaultsFixtures.Config.class})
 @EnableConfigurationProperties(EciManagerProperties.class)
 @TestPropertySource(properties = {
         "xjicloud.eci-manager.base-url=http://127.0.0.1:1",
@@ -404,7 +406,9 @@ class TrainingDispatchServiceTest {
         running.setStatus(JobStatus.RUNNING);
         running.setEciTaskId(taskId);
         jobs.saveAndFlush(running);
-        when(eciManagerClient.getTask(taskId)).thenReturn(new EciManagerTaskResponse(taskId, "SUCCEEDED"));
+        // 云侧成功 + 清理已确认，才是最终成功
+        when(eciManagerClient.getTask(taskId)).thenReturn(
+                new EciManagerTaskResponse(taskId, "SUCCEEDED", null, null, null, true, null));
 
         dispatchService.pollBoundJobs();
 
@@ -414,7 +418,7 @@ class TrainingDispatchServiceTest {
         assertThat(completed.getOutputOssKey()).isEqualTo(expectedOutputKey(jobId));
         verify(sseService).publish(
                 eq(jobId), eq(JobStatus.COMPLETED), eq(100), eq("completed"), eq("训练完成"),
-                eq("SUCCEEDED"), isNull(), isNull(), eq(false), eq(true), any(Instant.class));
+                eq("SUCCEEDED"), isNull(), isNull(), eq(false), eq(false), any(Instant.class));
     }
 
     @ParameterizedTest
@@ -644,6 +648,109 @@ class TrainingDispatchServiceTest {
         verify(eciManagerClient).createTask(any());
     }
 
+    @Test
+    void cancelAndConfirmedCleanupKeepTheExecutionIdentityUntilANewRetryStarts() {
+        UUID jobId = queuedJob(2, "identity-through-cancel");
+        UUID taskId = UUID.randomUUID();
+        TrainingJob running = jobs.findById(jobId).orElseThrow();
+        running.setStatus(JobStatus.RUNNING);
+        running.setEciTaskId(taskId);
+        jobs.saveAndFlush(running);
+
+        JobResponse cancelled = jobService.cancelJob(jobId);
+        assertThat(cancelled.executionId()).isEqualTo("identity-through-cancel");
+        assertThat(cancelled.provider()).isEqualTo(TrainingProvider.ALIYUN);
+
+        EciManagerTaskResponse cleanupConfirmed = snapshot(
+                taskId, "CANCELLED", "Deleted", "DELETE_COMPLETE", "Instance removed", true, null);
+        when(eciManagerClient.cancelTask(taskId)).thenReturn(cleanupConfirmed);
+        dispatchService.pollBoundJobs();
+
+        TrainingJob cleaned = jobs.findById(jobId).orElseThrow();
+        assertThat(cleaned.isEciCleanupConfirmed()).isTrue();
+        assertThat(cleaned.getEciTaskId()).isEqualTo(taskId);
+        assertThat(jobService.toResponse(cleaned).executionId()).isEqualTo("identity-through-cancel");
+        assertThat(cleaned.getProvider()).isEqualTo(TrainingProvider.ALIYUN);
+
+        JobResponse retried = jobService.retryJob(jobId, TrainingProvider.AUTODL);
+        assertThat(retried.executionId()).isNotEqualTo("identity-through-cancel");
+        assertThat(retried.provider()).isEqualTo(TrainingProvider.AUTODL);
+        assertThat(retried.status()).isEqualTo(JobStatus.QUEUED);
+    }
+
+    @Test
+    void aLateResultOfThePreviousExecutionCannotOverwriteTheRetriedExecution() {
+        UUID jobId = queuedJob(1, "previous-execution-key");
+        UUID taskId = UUID.randomUUID();
+        TrainingJob running = jobs.findById(jobId).orElseThrow();
+        running.setStatus(JobStatus.RUNNING);
+        running.setEciTaskId(taskId);
+        jobs.saveAndFlush(running);
+        when(eciManagerClient.getTask(taskId)).thenAnswer(invocation -> {
+            TrainingJob previous = jobs.findById(jobId).orElseThrow();
+            previous.setStatus(JobStatus.CANCELLED);
+            previous.setEciCleanupConfirmed(true);
+            jobs.saveAndFlush(previous);
+            jobService.retryJob(jobId, TrainingProvider.AUTODL);
+            return new EciManagerTaskResponse(taskId, "SUCCEEDED");
+        });
+
+        dispatchService.pollBoundJobs();
+
+        TrainingJob current = jobs.findById(jobId).orElseThrow();
+        assertThat(current.getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(current.getEciTaskId()).isNull();
+        assertThat(current.getProgress()).isZero();
+        assertThat(current.getProvider()).isEqualTo(TrainingProvider.AUTODL);
+        assertThat(jobService.toResponse(current).executionId()).isNotEqualTo("previous-execution-key");
+    }
+
+    @Test
+    void dispatchFillsTheArtifactKeyForTheCurrentExecutionWhenMissing() {
+        UUID jobId = queuedJob(1, "artifact-fallback-key");
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        job.setOutputOssKey(null);
+        jobs.saveAndFlush(job);
+        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId).thenReturn((UUID) null);
+        when(eciManagerClient.createTask(any()))
+                .thenReturn(new EciManagerTaskResponse(UUID.randomUUID(), "STARTING"));
+        when(ossStorageService.buildOutputKey(any(), any(), any(), any())).thenAnswer(invocation ->
+                "projects/" + invocation.getArgument(0) + "/datasets/" + invocation.getArgument(1)
+                        + "/jobs/" + invocation.getArgument(2) + "/" + invocation.getArgument(3) + "/model.ply");
+
+        dispatchService.dispatchNext();
+
+        TrainingJob dispatched = jobs.findById(jobId).orElseThrow();
+        assertThat(dispatched.getOutputOssKey())
+                .contains("artifact-fallback-key")
+                .endsWith("/model.ply");
+        ArgumentCaptor<EciManagerTaskRequest> request = ArgumentCaptor.forClass(EciManagerTaskRequest.class);
+        verify(eciManagerClient).createTask(request.capture());
+        assertThat(request.getValue().storage().outputKey()).isEqualTo(dispatched.getOutputOssKey());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ALIYUN", "AUTODL"})
+    void cloudSucceededWithoutConfirmedCleanupIsNotReportedAsCompleted(String provider) {
+        UUID jobId = queuedJob(1, "cleanup-unconfirmed-key");
+        UUID taskId = UUID.randomUUID();
+        TrainingJob running = jobs.findById(jobId).orElseThrow();
+        running.setStatus(JobStatus.RUNNING);
+        running.setEciTaskId(taskId);
+        running.setProvider(TrainingProvider.valueOf(provider));
+        jobs.saveAndFlush(running);
+        when(eciManagerClient.getTask(taskId)).thenReturn(
+                new EciManagerTaskResponse(taskId, "SUCCEEDED", null, null, null, false, null));
+
+        dispatchService.pollBoundJobs();
+
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        assertThat(job.getStatus()).isNotEqualTo(JobStatus.COMPLETED);
+        assertThat(job.getStatus()).isEqualTo(JobStatus.RUNNING);
+        assertThat(job.getMessage()).contains("清理");
+        assertThat(job.getProgress()).isNotEqualTo(100);
+    }
+
     private EciManagerTaskResponse snapshot(
             UUID taskId,
             String status,
@@ -676,6 +783,93 @@ class TrainingDispatchServiceTest {
         } catch (ReflectiveOperationException ex) {
             throw new AssertionError("Cannot stub task response property " + property, ex);
         }
+    }
+
+    @Test
+    void dispatchUsesAutoDlContainerTemplateDefaultsForAutoDlJob() throws IOException {
+        UUID jobId = queuedJob(1, "request-key-autodl");
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        job.setProvider(TrainingProvider.AUTODL);
+        jobs.saveAndFlush(job);
+        UUID taskId = UUID.randomUUID();
+        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId);
+        when(eciManagerClient.createTask(any())).thenReturn(new EciManagerTaskResponse(taskId, "STARTING"));
+
+        dispatchService.dispatchNext();
+
+        ArgumentCaptor<EciManagerTaskRequest> captured = ArgumentCaptor.forClass(EciManagerTaskRequest.class);
+        verify(eciManagerClient).createTask(captured.capture());
+        EciManagerTaskRequest request = captured.getValue();
+        assertThat(request.provider()).isEqualTo("AUTODL");
+        assertThat(request.image()).isEqualTo("image-fixture-001");
+        assertThat(request.cpu()).isNull();
+        assertThat(request.memory()).isNull();
+        assertThat(request.instanceType()).isNull();
+        assertThat(request.shmSize()).isNull();
+        assertThat(request.restartPolicy()).isEqualTo("Never");
+        assertThat(request.maxRuntimeSec()).isEqualTo(21600);
+        assertThat(request.command()).containsExactly("/opt/3dgs/docker/entrypoint.sh");
+        assertBootstrapInvocation(request.args());
+        assertThat(request.env().get("ROOT_DIR")).isEqualTo("/data");
+        assertThat(request.storage().mode()).isEqualTo("keys");
+        EciManagerTaskRequest.Autodl autodl = request.autodl();
+        assertThat(autodl.imageUuid()).isEqualTo("image-fixture-001");
+        assertThat(autodl.gpuNameSet()).containsExactly("RTX 4090");
+        assertThat(autodl.cudaVersion()).isEqualTo(118);
+        assertThat(autodl.gpuCount()).isEqualTo(1);
+        assertThat(autodl.cpuNumFrom()).isEqualTo(4);
+        assertThat(autodl.cpuNumTo()).isEqualTo(16);
+        assertThat(autodl.memorySizeFromGiB()).isEqualTo(16);
+        assertThat(autodl.memorySizeToGiB()).isEqualTo(64);
+        assertThat(autodl.priceFromMilli()).isEqualTo(100);
+        assertThat(autodl.priceToMilli()).isEqualTo(9000);
+        assertThat(autodl.deploymentType()).isEqualTo("Container");
+        assertThat(autodl.reuseContainer()).isTrue();
+        // 线上字段名必须与 eci-manager 的 AutodlDeploymentSpec 完全一致（Jackson 大小写敏感）
+        JsonNode wireAutodl = new ObjectMapper().valueToTree(request).path("autodl");
+        assertThat(wireAutodl.path("imageUuid").asText()).isEqualTo("image-fixture-001");
+        assertThat(wireAutodl.path("gpuNameSet").get(0).asText()).isEqualTo("RTX 4090");
+        assertThat(wireAutodl.path("cudaVersion").asInt()).isEqualTo(118);
+        assertThat(wireAutodl.path("cpuNumFrom").asInt()).isEqualTo(4);
+        assertThat(wireAutodl.path("memorySizeFromGiB").asInt()).isEqualTo(16);
+        assertThat(wireAutodl.path("memorySizeToGiB").asInt()).isEqualTo(64);
+        assertThat(wireAutodl.path("priceFromMilli").asInt()).isEqualTo(100);
+        assertThat(wireAutodl.path("deploymentType").asText()).isEqualTo("Container");
+        assertThat(jobs.findById(jobId).orElseThrow().getEciTaskId()).isEqualTo(taskId);
+    }
+
+    @Test
+    void dispatchDefersWithVisibleReasonWhenAutoDlDefaultsMissing() {
+        UUID jobId = queuedJob(1, "request-key-autodl-missing");
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        job.setProvider(TrainingProvider.AUTODL);
+        jobs.saveAndFlush(job);
+        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId);
+
+        serviceWithDefaults(eciProperties, TrainingCloudDefaultsFixtures.missingAutodlReader()).dispatchNext();
+
+        verify(eciManagerClient, never()).createTask(any());
+        TrainingJob persisted = jobs.findById(jobId).orElseThrow();
+        assertThat(persisted.getStatus()).isEqualTo(JobStatus.QUEUED);
+        assertThat(persisted.getEciTaskId()).isNull();
+        assertThat(persisted.getMessage()).contains("默认配置不可用: AutoDL 默认配置缺失: training.clouds.image-uuid");
+        assertThat(persisted.getDispatchNextAttemptAt()).isNotNull();
+    }
+
+    private TrainingDispatchService serviceWithDefaults(
+            EciManagerProperties properties, TrainingCloudDefaultsReader defaults) {
+        return new TrainingDispatchService(
+                jobs,
+                assets,
+                queueService,
+                eciManagerClient,
+                ossStorageService,
+                properties,
+                sseService,
+                new DefaultResourceLoader(),
+                null,
+                defaults
+        );
     }
 
     private UUID queuedJob(int attempt, String clientRequestId) {
@@ -727,7 +921,10 @@ class TrainingDispatchServiceTest {
                 eciManagerClient,
                 ossStorageService,
                 properties,
-                sseService
+                sseService,
+                new org.springframework.core.io.DefaultResourceLoader(),
+                null,
+                TrainingCloudDefaultsFixtures.reader()
         );
     }
 

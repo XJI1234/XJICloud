@@ -79,6 +79,9 @@ eci:
     secret-key: ${ECI_OSS_SECRET_KEY:}
     path-style-access: ${ECI_OSS_PATH_STYLE_ACCESS:false}
     presign-expiration-minutes: ${ECI_OSS_PRESIGN_EXPIRATION_MINUTES:60}
+  autodl:
+    # AutoDL 私有云弹性部署 API HOST，由使用者填写；留空时测通返回未配置提示，不猜地址
+    base-url: ${ECI_AUTODL_BASE_URL:}
 
 logging:
   level:

@@ -8,6 +8,7 @@ import com.xjicloud.config.OssProperties;
 import com.xjicloud.config.RedisQueueProperties;
 import com.xjicloud.config.StorageProperties;
 import com.xjicloud.config.WorkerProperties;
+import com.xjicloud.job.TrainingCloudDefaults;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,7 +24,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         RedisQueueProperties.class,
         WorkerProperties.class,
         AdminProperties.class,
-        EciManagerProperties.class
+        EciManagerProperties.class,
+        TrainingCloudDefaults.class
 })
 public class XjiCloudApplication {
 

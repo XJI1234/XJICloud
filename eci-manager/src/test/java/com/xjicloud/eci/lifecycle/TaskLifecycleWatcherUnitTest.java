@@ -13,6 +13,8 @@ import com.xjicloud.eci.task.TaskStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -36,6 +38,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -53,6 +56,8 @@ class TaskLifecycleWatcherUnitTest {
     private EciInstanceService instanceService;
     @Mock
     private EciProvider eciProvider;
+    @Mock
+    private TaskOutputEvidence outputEvidence;
 
     private EciProperties properties;
     private Clock clock;
@@ -65,6 +70,9 @@ class TaskLifecycleWatcherUnitTest {
         properties.setFailureLogGraceSec(0);
         clock = Clock.fixed(Instant.now(), ZoneOffset.UTC);
         watcher = new TaskLifecycleWatcher(taskService, instanceService, eciProvider, properties, clock);
+        watcher.setOutputEvidence(outputEvidence);
+        lenient().when(outputEvidence.verify(any())).thenReturn(
+                new TaskOutputEvidence.Result(TaskOutputEvidence.Outcome.NOT_REQUIRED, null));
     }
 
     @Test
@@ -523,6 +531,292 @@ class TaskLifecycleWatcherUnitTest {
 
         verify(taskService).onInstanceFailed(taskId, "云侧状态: Failed", null);
         verify(instanceService).deleteForTaskCancel(instanceId, clock.instant());
+    }
+
+    @Test
+    void cloudSucceededWithConfirmedArtifactRequestsSuccessCleanup() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-eci-artifact-ok";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null)).thenReturn(new CloudInstanceView(cloudId, "Succeeded", null));
+        when(outputEvidence.verify(task)).thenReturn(confirmed());
+
+        watcher.pollOnce();
+
+        verify(instanceService).recordCloudSucceededAndDeleteForTask(instanceId);
+        verify(taskService, never()).onInstanceFailed(any(), any(), any());
+        verify(taskService, never()).markSucceeded(any());
+    }
+
+    @Test
+    void cloudSucceededWithRejectedArtifactMarksFailedAndCleansUpInstance() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-eci-artifact-rejected";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null)).thenReturn(new CloudInstanceView(cloudId, "Succeeded", null));
+        when(outputEvidence.verify(task)).thenReturn(rejected("训练产物为空: model.ply"));
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, "训练产物为空: model.ply");
+        verify(instanceService).deleteForTaskCancel(instanceId);
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+        verify(taskService, never()).markSucceeded(any());
+    }
+
+    @Test
+    void cloudSucceededWithUnavailableArtifactNeitherSucceedsNorFails() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-eci-artifact-unavailable";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null)).thenReturn(new CloudInstanceView(cloudId, "Succeeded", null));
+        when(outputEvidence.verify(task)).thenReturn(unavailable("OSS 不可达"));
+
+        watcher.pollOnce();
+
+        verify(taskService, never()).onInstanceFailed(any(), any(), any());
+        verify(taskService, never()).markSucceeded(any());
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+        verify(instanceService, never()).deleteForTaskCancel(any(UUID.class));
+    }
+
+    @Test
+    void terminatedSucceededWithConfirmedArtifactMarksSucceeded() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-eci-artifact-terminal-ok";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        InstanceResponse terminated = instance(instanceId, taskId, cloudId, InstanceStatus.TERMINATED, "Succeeded");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(terminated);
+        when(outputEvidence.verify(task)).thenReturn(confirmed());
+
+        watcher.pollOnce();
+
+        verify(taskService).markSucceeded(taskId);
+        verify(taskService, never()).onInstanceFailed(any(), any(), any());
+    }
+
+    @Test
+    void terminatedSucceededWithRejectedArtifactMarksFailed() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-eci-artifact-terminal-rejected";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        InstanceResponse terminated = instance(instanceId, taskId, cloudId, InstanceStatus.TERMINATED, "Succeeded");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(terminated);
+        when(outputEvidence.verify(task)).thenReturn(rejected("训练产物未上传: model.ply"));
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, "训练产物未上传: model.ply");
+        verify(taskService, never()).markSucceeded(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ECI", "AUTODL"})
+    void artifactRuleIsTheSameForEveryProvider(String provider) {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-provider-" + provider;
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider(provider);
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null)).thenReturn(new CloudInstanceView(cloudId, "Succeeded", null));
+        when(outputEvidence.verify(task)).thenReturn(rejected("训练产物为空: model.ply"));
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, "训练产物为空: model.ply");
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+    }
+
+    @Test
+    void autodlStoppedWithConfirmedArtifactIsTreatedAsSuccess() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "autodl-dep-finished-ok";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider("AUTODL");
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null))
+                .thenReturn(new CloudInstanceView(cloudId, "Stopped", "AutoDL deployment status=stopped"));
+        when(outputEvidence.verify(task)).thenReturn(confirmed());
+
+        watcher.pollOnce();
+
+        verify(instanceService).recordCloudSucceededAndDeleteForTask(instanceId);
+        verify(taskService, never()).onInstanceFailed(any(), any(), any());
+    }
+
+    @Test
+    void autodlStoppedWithoutArtifactFailsInsteadOfReportingSuccess() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "autodl-dep-finished-missing";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider("AUTODL");
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null))
+                .thenReturn(new CloudInstanceView(cloudId, "Stopped", "AutoDL deployment status=stopped"));
+        when(outputEvidence.verify(task)).thenReturn(rejected("训练产物未上传: model.ply"));
+        when(eciProvider.fetchContainerLog(cloudId, 500, null)).thenReturn("train log");
+        when(instanceService.deleteForTaskCancel(instanceId, clock.instant())).thenReturn(running);
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, "训练产物未上传: model.ply", "train log");
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+        verify(taskService, never()).markSucceeded(any());
+    }
+
+    @Test
+    void stoppedContainerWithoutDeclaredArtifactCannotBecomeSuccess() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "autodl-dep-finished-no-artifact-declared";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider("AUTODL");
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null))
+                .thenReturn(new CloudInstanceView(cloudId, "Stopped", "AutoDL deployment status=stopped"));
+        when(outputEvidence.verify(task)).thenReturn(notRequired());
+        when(eciProvider.fetchContainerLog(cloudId, 500, null)).thenReturn("train log");
+        when(instanceService.deleteForTaskCancel(instanceId, clock.instant())).thenReturn(running);
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, "容器已停止但没有本次训练产物证据", "train log");
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+    }
+
+    @Test
+    void finishedContainerWithUnavailableArtifactWaitsForVerification() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "autodl-dep-finished-unverifiable";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider("AUTODL");
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null))
+                .thenReturn(new CloudInstanceView(cloudId, "Stopped", "AutoDL deployment status=stopped"));
+        when(outputEvidence.verify(task)).thenReturn(unavailable("OSS 不可达"));
+
+        watcher.pollOnce();
+
+        verify(taskService, never()).onInstanceFailed(any(), any(), any());
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+        verify(instanceService, never()).deleteForTaskCancel(any(UUID.class));
+    }
+
+    @Test
+    void aliyunSucceededAfterUploadWithoutCompletionEvidenceStillFails() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "mock-eci-no-completion";
+        String detail = "缺少训练正常完成证据: outputs/x/model.ply.completed";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider("ECI");
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null)).thenReturn(new CloudInstanceView(cloudId, "Succeeded", null));
+        when(outputEvidence.verify(task)).thenReturn(rejected(detail));
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, detail);
+        verify(instanceService).deleteForTaskCancel(instanceId);
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+        verify(taskService, never()).markSucceeded(any());
+    }
+
+    @Test
+    void autodlStoppedAfterUploadWithoutCompletionEvidenceStillFails() {
+        UUID taskId = UUID.randomUUID();
+        UUID instanceId = UUID.randomUUID();
+        String cloudId = "autodl-dep-no-completion";
+        String detail = "缺少训练正常完成证据: outputs/x/model.ply.completed";
+
+        EciTaskEntity task = activeTask(taskId, instanceId, "Never", 60, Instant.now());
+        task.setProvider("AUTODL");
+        InstanceResponse running = instance(instanceId, taskId, cloudId, InstanceStatus.RUNNING, "Running");
+
+        when(taskService.findActiveForWatch()).thenReturn(List.of(task));
+        when(instanceService.get(instanceId)).thenReturn(running);
+        when(eciProvider.describe(cloudId, null))
+                .thenReturn(new CloudInstanceView(cloudId, "Stopped", "AutoDL deployment status=stopped"));
+        when(outputEvidence.verify(task)).thenReturn(rejected(detail));
+        when(eciProvider.fetchContainerLog(cloudId, 500, null)).thenReturn("train log");
+        when(instanceService.deleteForTaskCancel(instanceId, clock.instant())).thenReturn(running);
+
+        watcher.pollOnce();
+
+        verify(taskService).onInstanceFailed(taskId, detail, "train log");
+        verify(instanceService).deleteForTaskCancel(instanceId, clock.instant());
+        verify(instanceService, never()).recordCloudSucceededAndDeleteForTask(any());
+        verify(taskService, never()).markSucceeded(any());
+    }
+
+    private static TaskOutputEvidence.Result notRequired() {
+        return new TaskOutputEvidence.Result(TaskOutputEvidence.Outcome.NOT_REQUIRED, null);
+    }
+
+    private static TaskOutputEvidence.Result confirmed() {
+        return new TaskOutputEvidence.Result(TaskOutputEvidence.Outcome.CONFIRMED, "训练产物已确认");
+    }
+
+    private static TaskOutputEvidence.Result rejected(String detail) {
+        return new TaskOutputEvidence.Result(TaskOutputEvidence.Outcome.REJECTED, detail);
+    }
+
+    private static TaskOutputEvidence.Result unavailable(String detail) {
+        return new TaskOutputEvidence.Result(TaskOutputEvidence.Outcome.UNAVAILABLE, detail);
     }
 
     private static EciTaskEntity activeTask(

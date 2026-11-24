@@ -1,4 +1,7 @@
 spring:
+  config:
+    # 两家云训练默认配置（服务端维护；AutoDL 默认留空，缺失时派发给出可定位原因）
+    import: classpath:training-cloud-defaults.yml
   profiles:
     active: dev
   application:

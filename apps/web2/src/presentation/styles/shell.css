@@ -1109,6 +1109,15 @@ a {
   justify-content: flex-end;
 }
 
+.training-provider-select {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-ctrl);
+  background: var(--elevated);
+  font-size: 13px;
+}
+
 .model-upload-list {
   margin-top: 20px;
 }

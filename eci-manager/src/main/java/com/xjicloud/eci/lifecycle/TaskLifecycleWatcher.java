@@ -5,6 +5,7 @@ import com.xjicloud.eci.instance.EciInstanceService;
 import com.xjicloud.eci.instance.InstanceStatus;
 import com.xjicloud.eci.instance.dto.InstanceResponse;
 import com.xjicloud.eci.provider.CloudInstanceView;
+import com.xjicloud.eci.provider.CloudProviders;
 import com.xjicloud.eci.provider.EciProvider;
 import com.xjicloud.eci.task.EciTaskEntity;
 import com.xjicloud.eci.task.EciTaskService;
@@ -39,6 +40,20 @@ public class TaskLifecycleWatcher {
     private final EciProvider eciProvider;
     private final EciProperties properties;
     private final Clock clock;
+    /** provider 路由；单测直接构造时为 null，回退到 {@link #eciProvider}。 */
+    private CloudProviders cloudProviders;
+    /** 输出产物证据；单测直接构造时为 null，视为无需产物证据。 */
+    private TaskOutputEvidence outputEvidence;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCloudProviders(CloudProviders cloudProviders) {
+        this.cloudProviders = cloudProviders;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOutputEvidence(TaskOutputEvidence outputEvidence) {
+        this.outputEvidence = outputEvidence;
+    }
 
     public TaskLifecycleWatcher(
             EciTaskService taskService,
@@ -119,7 +134,15 @@ public class TaskLifecycleWatcher {
 
         if (instance.status() == InstanceStatus.TERMINATED) {
             if (cloudSucceeded) {
-                taskService.markSucceeded(taskId);
+                TaskOutputEvidence.Result artifact = verifyOutput(task);
+                if (artifact.outcome() == TaskOutputEvidence.Outcome.REJECTED) {
+                    log.warn("task artifact rejected taskId={} reason={}", taskId, artifact.detail());
+                    taskService.onInstanceFailed(taskId, artifact.detail());
+                } else if (artifact.outcome() == TaskOutputEvidence.Outcome.UNAVAILABLE) {
+                    log.warn("task artifact unverifiable taskId={} reason={}", taskId, artifact.detail());
+                } else {
+                    taskService.markSucceeded(taskId);
+                }
             } else {
                 taskService.onInstanceFailed(taskId, ORPHAN_TERMINATED_REASON);
             }
@@ -138,7 +161,7 @@ public class TaskLifecycleWatcher {
 
         CloudInstanceView view;
         try {
-            view = eciProvider.describe(cloudInstanceId, instanceService.getRegionId(instanceId));
+            view = providerFor(task).describe(cloudInstanceId, instanceService.getRegionId(instanceId));
         } catch (Exception e) {
             log.warn("describe failed taskId={} instanceId={} cloudInstanceId={}",
                     taskId, instanceId, cloudInstanceId, e);
@@ -151,6 +174,18 @@ public class TaskLifecycleWatcher {
                 || "OnFailure".equalsIgnoreCase(restartPolicy);
 
         if (view.isSucceeded() && !ignoreCloudTerminal) {
+            // 云侧成功只是生命周期信息：本次输出产物必须存在且非空，才受理成功清理。
+            TaskOutputEvidence.Result artifact = verifyOutput(task);
+            if (artifact.outcome() == TaskOutputEvidence.Outcome.REJECTED) {
+                log.warn("task artifact rejected taskId={} reason={}", taskId, artifact.detail());
+                taskService.onInstanceFailed(taskId, artifact.detail());
+                instanceService.deleteForTaskCancel(instanceId);
+                return;
+            }
+            if (artifact.outcome() == TaskOutputEvidence.Outcome.UNAVAILABLE) {
+                log.warn("task artifact unverifiable taskId={} reason={}", taskId, artifact.detail());
+                return;
+            }
             // 同事务落库 Succeeded 证据并受理删除；删除完成后再依持久证据终态化。
             try {
                 instanceService.recordCloudSucceededAndDeleteForTask(instanceId);
@@ -158,6 +193,31 @@ public class TaskLifecycleWatcher {
                 log.warn("succeeded cleanup failed taskId={} instanceId={}", taskId, instanceId, e);
             }
             instanceService.recordProviderStatus(instanceId, view.status(), view.statusDetail());
+            return;
+        }
+
+        // 容器已结束但云侧不给退出码（如 AutoDL 弹性部署 stopped/finished）：
+        // 停止容器本身不能证明训练成功，只能用本次执行的产物证据判定。
+        if (isFinishedWithoutExitStatus(view) && !ignoreCloudTerminal) {
+            TaskOutputEvidence.Result artifact = verifyOutput(task);
+            if (artifact.outcome() == TaskOutputEvidence.Outcome.UNAVAILABLE) {
+                log.warn("finished task artifact unverifiable taskId={} reason={}", taskId, artifact.detail());
+                return;
+            }
+            if (artifact.outcome() == TaskOutputEvidence.Outcome.CONFIRMED) {
+                try {
+                    instanceService.recordCloudSucceededAndDeleteForTask(instanceId);
+                } catch (Exception e) {
+                    log.warn("succeeded cleanup failed taskId={} instanceId={}", taskId, instanceId, e);
+                }
+                instanceService.recordProviderStatus(instanceId, view.status(), view.statusDetail());
+                return;
+            }
+            String reason = artifact.outcome() == TaskOutputEvidence.Outcome.REJECTED
+                    ? artifact.detail()
+                    : "容器已停止但没有本次训练产物证据";
+            log.warn("finished task without artifact evidence taskId={} reason={}", taskId, reason);
+            failPersistThenDelete(taskId, task, instance, cloudInstanceId, reason);
             return;
         }
 
@@ -190,7 +250,7 @@ public class TaskLifecycleWatcher {
         int tailLines = task.getFailureLogTailLines() != null
                 ? task.getFailureLogTailLines()
                 : properties.getFailureLogTailLines();
-        String logTail = fetchLogSafe(cloudInstanceId, tailLines,
+        String logTail = fetchLogSafe(task, cloudInstanceId, tailLines,
                 instanceService.getRegionId(instance.id()));
         taskService.onInstanceFailed(taskId, reason, logTail);
         Integer snapshotGraceSec = task.getFailureLogGraceSec();
@@ -199,12 +259,29 @@ public class TaskLifecycleWatcher {
         instanceService.deleteForTaskCancel(instance.id(), clock.instant().plusSeconds(graceSec));
     }
 
-    private String fetchLogSafe(String cloudInstanceId, int tailLines, String regionId) {
+    /** 未配置证据组件（单测）或任务未声明输出时，无需产物证据。 */
+    private TaskOutputEvidence.Result verifyOutput(EciTaskEntity task) {
+        if (outputEvidence == null) {
+            return new TaskOutputEvidence.Result(TaskOutputEvidence.Outcome.NOT_REQUIRED, null);
+        }
+        return outputEvidence.verify(task);
+    }
+
+    /** 容器已结束、云侧不提供退出码的终态（AutoDL 弹性部署 stopped/finished）。 */
+    private static boolean isFinishedWithoutExitStatus(CloudInstanceView view) {
+        return "Stopped".equalsIgnoreCase(view.status()) || "Finished".equalsIgnoreCase(view.status());
+    }
+
+    private EciProvider providerFor(EciTaskEntity task) {
+        return cloudProviders == null ? eciProvider : cloudProviders.forName(task.getProvider());
+    }
+
+    private String fetchLogSafe(EciTaskEntity task, String cloudInstanceId, int tailLines, String regionId) {
         if (!StringUtils.hasText(cloudInstanceId)) {
             return null;
         }
         try {
-            String logTail = eciProvider.fetchContainerLog(cloudInstanceId, tailLines, regionId);
+            String logTail = providerFor(task).fetchContainerLog(cloudInstanceId, tailLines, regionId);
             return StringUtils.hasText(logTail) ? logTail : null;
         } catch (Exception e) {
             log.warn("fetchContainerLog failed cloudInstanceId={}: {}", cloudInstanceId, e.getMessage());

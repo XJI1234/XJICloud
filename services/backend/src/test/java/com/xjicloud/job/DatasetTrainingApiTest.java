@@ -141,6 +141,8 @@ class DatasetTrainingApiTest {
         postJson("/api/v1/datasets/" + datasetId + "/complete", "{}");
         postJson("/api/v1/datasets/" + datasetId + "/training", "{}");
         String jobId = rows().get(0).path("job").path("id").asText();
+        String executionId = rows().get(0).path("job").path("executionId").asText();
+        assertThat(executionId).isNotBlank();
         UUID taskId = UUID.randomUUID();
         when(queue.dequeueBlocking(anyLong())).thenReturn(UUID.fromString(jobId));
         when(eci.createTask(any())).thenReturn(new EciManagerTaskResponse(taskId, "RUNNING"));
@@ -149,12 +151,14 @@ class DatasetTrainingApiTest {
         verify(eci).createTask(request.capture());
         String prefix = "projects/" + projectId + "/datasets/" + datasetId + "/";
         assertThat(request.getValue().storage().inputKeys()).containsExactly(prefix + "images/0001.jpg");
-        assertThat(request.getValue().storage().outputKey()).isEqualTo(prefix + "jobs/" + jobId + "/model.ply");
+        assertThat(request.getValue().storage().outputKey())
+                .isEqualTo(prefix + "jobs/" + jobId + "/" + executionId + "/model.ply");
         String path = "/api/v1/jobs/" + jobId;
         String running = mvc.perform(get(path).servletPath(path).header("Authorization", authorization))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(json.readTree(running).path("data").path("status").asText()).isEqualTo("RUNNING");
-        when(eci.getTask(taskId)).thenReturn(new EciManagerTaskResponse(taskId, "SUCCEEDED"));
+        when(eci.getTask(taskId)).thenReturn(
+                new EciManagerTaskResponse(taskId, "SUCCEEDED", null, null, null, true, null));
         dispatch.pollBoundJobs();
         String completed = mvc.perform(get(path).servletPath(path).header("Authorization", authorization))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();

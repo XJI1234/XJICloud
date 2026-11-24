@@ -87,6 +87,11 @@ class TaskStorageResolverTest {
         assertThat(env.get("XJI_OSS_BUCKET")).isEqualTo("test-bucket");
         assertThat(env.get("XJI_OSS_REGION")).isEqualTo("cn-hangzhou");
         assertThat(env.get("XJI_TASK_ID")).isEqualTo(TASK_ID.toString());
+        assertThat(env.get("XJI_COMPLETION_OSS_KEY"))
+                .isEqualTo("eci-test/" + TASK_ID + "/output.txt" + TaskStorageResolver.COMPLETION_KEY_SUFFIX);
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL")).isNotBlank();
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL"))
+                .isNotEqualTo(env.get("XJI_OUTPUT_UPLOAD_URL"));
         assertThat(env).doesNotContainKey("XJI_INPUT_FILES_JSON");
     }
 
@@ -101,6 +106,8 @@ class TaskStorageResolverTest {
         Map<String, String> env = resolver.resolveAndBuildEnv(TASK_ID, storage, Map.of());
         assertThat(env.get("XJI_OUTPUT_OSS_KEY")).isEqualTo("outputs/job/result.bin");
         assertThat(env.get("XJI_OUTPUT_UPLOAD_URL")).isNotBlank();
+        assertThat(env.get("XJI_COMPLETION_OSS_KEY")).isEqualTo("outputs/job/result.bin.completed");
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL")).isNotBlank();
         String json = env.get("XJI_INPUT_FILES_JSON");
         assertThat(json).isNotBlank();
         assertThat(json).contains("datasets/job/images/001.jpg");

@@ -229,6 +229,11 @@ export default {
     eyebrow: '训练任务',
     title: '数据集与训练',
     refresh: '刷新',
+    providerLabel: '云服务',
+    provider: {
+      aliyun: '阿里云',
+      autodl: 'AutoDL',
+    },
     openProjectFirst: '请先打开项目以查看训练任务。',
     noJobs: '暂无数据集。',
     loadJobsFailed: '加载训练任务失败',

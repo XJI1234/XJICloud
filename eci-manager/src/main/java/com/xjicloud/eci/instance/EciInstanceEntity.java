@@ -114,6 +114,15 @@ public class EciInstanceEntity {
     /** 创建时的等待 Running 超时；升级前旧实例为空时回退当前配置。 */
     private Integer createTimeoutSec;
 
+    /** 云服务：ECI（旧行为）或 AUTODL；旧行为空按 ECI。 */
+    @Column(name = "provider", length = 32)
+    private String provider;
+
+    /** {@code provider=AUTODL} 时的 container_template 参数快照（JSON）。 */
+    @Lob
+    @Column(name = "autodl_spec_json")
+    private String autodlSpecJson;
+
     @Column(length = 1024)
     private String failureReason;
 
@@ -343,6 +352,22 @@ public class EciInstanceEntity {
 
     public void setCreateTimeoutSec(Integer createTimeoutSec) {
         this.createTimeoutSec = createTimeoutSec;
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public void setProvider(String provider) {
+        this.provider = provider;
+    }
+
+    public String getAutodlSpecJson() {
+        return autodlSpecJson;
+    }
+
+    public void setAutodlSpecJson(String autodlSpecJson) {
+        this.autodlSpecJson = autodlSpecJson;
     }
 
     public String getFailureReason() {

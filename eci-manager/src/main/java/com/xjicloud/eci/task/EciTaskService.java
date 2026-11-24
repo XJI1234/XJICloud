@@ -13,6 +13,7 @@ import com.xjicloud.eci.instance.InstanceStatus;
 import com.xjicloud.eci.instance.EciInstanceService;
 import com.xjicloud.eci.instance.dto.CreateInstanceRequest;
 import com.xjicloud.eci.instance.dto.InstanceResponse;
+import com.xjicloud.eci.provider.CloudProviders;
 import com.xjicloud.eci.provider.CloudStatusReason;
 import com.xjicloud.eci.provider.ShmSize;
 import com.xjicloud.eci.task.dto.CreateTaskRequest;
@@ -155,6 +156,7 @@ public class EciTaskService {
     private TaskResponse createNewTask(
             CreateTaskRequest request, String clientRequestId, TaskSubmission submission) {
 
+        String provider = resolveProvider(request.getProvider());
         String restartPolicy = resolveRestartPolicy(request.getRestartPolicy());
         int maxRuntimeSec = resolveMaxRuntimeSec(request.getMaxRuntimeSec());
         double cpu = request.getCpu() != null ? request.getCpu() : properties.getDefaultCpu();
@@ -171,6 +173,7 @@ public class EciTaskService {
         EciTaskEntity entity = new EciTaskEntity();
         entity.setId(taskId);
         entity.setClientRequestId(clientRequestId);
+        entity.setProvider(provider);
         entity.setName(name);
         entity.setStatus(TaskStatus.PENDING);
         entity.setImage(image);
@@ -205,6 +208,8 @@ public class EciTaskService {
         }
 
         CreateInstanceRequest instanceRequest = new CreateInstanceRequest();
+        instanceRequest.setProvider(provider);
+        instanceRequest.setAutodl(request.getAutodl());
         instanceRequest.setName(name);
         instanceRequest.setImage(image);
         instanceRequest.setCpu(cpu);
@@ -395,6 +400,15 @@ public class EciTaskService {
     public List<EciTaskEntity> findNonTerminalForCompensation() {
         return repository.findByStatusIn(
                 EnumSet.of(TaskStatus.PENDING, TaskStatus.STARTING, TaskStatus.RUNNING));
+    }
+
+    /** provider 省略按 ECI；未知值转 400，避免把 AutoDL 请求误派到 ECI。 */
+    private static String resolveProvider(String raw) {
+        try {
+            return CloudProviders.normalize(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ex.getMessage());
+        }
     }
 
     private String resolveRestartPolicy(String raw) {

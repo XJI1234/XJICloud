@@ -30,6 +30,9 @@ import org.springframework.util.StringUtils;
 @Service
 public class TaskStorageResolver {
 
+    /** 完成标记对象后缀：与产物同一执行 key 派生，只有正常完成的服务才会写。 */
+    public static final String COMPLETION_KEY_SUFFIX = ".completed";
+
     private final OssProperties ossProperties;
     private final OssStorageService ossStorageService;
     private final ObjectMapper objectMapper;
@@ -94,17 +97,21 @@ public class TaskStorageResolver {
         }
 
         String putUrl;
+        String completionKey = outputKey + COMPLETION_KEY_SUFFIX;
+        String completionPutUrl;
         List<WorkerImageItem> inputFiles;
         try {
             // contentType 签入 PUT URL；上传须带相同头
             putUrl = ossStorageService.presignPutUrl(outputKey, contentType);
+            completionPutUrl = ossStorageService.presignPutUrl(completionKey, "application/json");
             inputFiles = resolveInputFiles(storage.getInputKeys());
         } catch (IllegalStateException ex) {
             // 未建连 / 配置门控失败 → 业务 400，不暴露 SDK 栈
             throw new BusinessException("OSS 未就绪: " + ex.getMessage());
         }
 
-        ResolvedTaskStorage resolved = new ResolvedTaskStorage(outputKey, putUrl, inputFiles);
+        ResolvedTaskStorage resolved = new ResolvedTaskStorage(
+                outputKey, putUrl, completionKey, completionPutUrl, inputFiles);
 
         Map<String, String> env = new LinkedHashMap<>();
         env.put("XJI_OSS_ENDPOINT", nullToEmpty(endpoint));
@@ -113,6 +120,8 @@ public class TaskStorageResolver {
         env.put("XJI_TASK_ID", taskId.toString());
         env.put("XJI_OUTPUT_OSS_KEY", resolved.outputKey());
         env.put("XJI_OUTPUT_UPLOAD_URL", resolved.outputUploadUrl());
+        env.put("XJI_COMPLETION_OSS_KEY", resolved.completionKey());
+        env.put("XJI_COMPLETION_UPLOAD_URL", resolved.completionUploadUrl());
         if (!resolved.inputFiles().isEmpty()) {
             try {
                 env.put("XJI_INPUT_FILES_JSON", objectMapper.writeValueAsString(resolved.inputFiles()));
