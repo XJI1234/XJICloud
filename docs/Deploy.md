@@ -6,7 +6,7 @@
 
 **部署配置向导更新（2026-10-26）：** 首次配置使用YAML序列化和字段校验；交互升级逐项读取服务器原值、遮蔽密钥、提示新增项、备份保存，见[配置升级与校验](./BACKEND_DEPLOYMENT_CONFIG.md)。需Python3.8+和PyYAML。
 
-**推荐生产拓扑：** 前端、后端与对象存储分机部署；生产环境使用 **阿里云 OSS**，主 backend 经 ECI Manager 按训练任务创建 **CCI one-shot 容器**。训练镜像已上传并通过生产 YAML 的 `xjicloud.eci-manager.training-image` 配置，不部署常驻 Worker。
+**推荐生产拓扑：** 前端、后端与对象存储分机部署；生产环境使用 **阿里云 OSS**，主 backend 经 ECI Manager 按任务派发到**阿里云 ECI/CCI**或 **AutoDL 私有云弹性部署**，不部署常驻 Worker。各云镜像与资源配置见 [§4.3](#43-训练云默认配置)。
 
 ---
 
@@ -232,9 +232,41 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202609
 
 
 
-### 4.3 ECI 训练镜像配置
+#### 4.2.1 PostgreSQL 训练服务商迁移
 
-训练使用已经上传的 3DGS 镜像，由 backend 生产 YAML 配置 `xjicloud.eci-manager.training-image` 引用。部署仓库不创建、构建或推送训练镜像。独立 ECI 标准档任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)；产品训练仍经用户上传、Redis 和主 backend `TrainingDispatchScheduler` 派发。
+**部署新版 backend 到 PostgreSQL 前必须执行** [`V20261124_01__training_provider.sql`](../services/backend/db/migration/V20261124_01__training_provider.sql)。它只增加 `training_jobs.provider varchar(32) NOT NULL DEFAULT 'ALIYUN'`；已有任务保持阿里云语义。执行标识复用已有 `client_request_id`，不新增执行 ID 列。不论外部配置是否覆盖 `ddl-auto`，都按此步骤执行，不依赖 Hibernate 自动补列。此脚本不是完整建库或旧数据集迁移方案，目标库必须已符合上面的 schema 前提。
+
+1. **确认目标库与备份。** 在获准的维护窗口，用 `psql` 客户端和有权修改 `training_jobs` 的迁移账号连接目标库。从包含该脚本的发布版仓库根目录执行以下命令；密码由批准的认证方式提供，不写入命令、文档或日志。预期数据库和 schema 与 backend 一致，且已核对可用的升级前备份；否则停止。
+
+   ```bash
+   read -r -p 'PostgreSQL 主机：' PGHOST &&
+   read -r -p 'PostgreSQL 端口 [5432]：' PGPORT &&
+   read -r -p '数据库名：' PGDATABASE &&
+   read -r -p '迁移账号：' PGUSER &&
+   export PGHOST PGPORT="${PGPORT:-5432}" PGDATABASE PGUSER &&
+   : "${PGHOST:?未填写主机}" "${PGDATABASE:?未填写数据库名}" "${PGUSER:?未填写迁移账号}" &&
+   psql -X -v ON_ERROR_STOP=1 -c 'SELECT current_database(), current_schema();' -c '\d training_jobs'
+   ```
+
+2. **执行并核对迁移。** 保持同一终端和目标库，执行：
+
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20261124_01__training_provider.sql &&
+   psql -X -v ON_ERROR_STOP=1 -c '\d training_jobs'
+   ```
+
+   预期脚本提交成功，表结构显示 `provider` 为 `character varying(32)`、`not null`，默认值为 `ALIYUN`（可能带类型转换）。若任一命令失败或列定义不符，不得继续发布，也不要删除、重建或清空数据库。
+
+3. **发布并检查。** 迁移通过后，设置 `BACKEND_BASE_URL` 为实际后端访问地址（不带尾部 `/`），以实际部署方式发布新版 backend（分机见 [§5.2](#52-服务器-b--后端)，Kubernetes 见 [§12](#12-kubernetes-部署k3s--ack)）。部署后执行 `curl -fsS "${BACKEND_BASE_URL:?请先设置后端访问地址}/actuator/health"`，预期健康状态为 `UP`，启动日志无 schema 校验错误。未授权真云操作时，不提交训练验证迁移。
+
+### 4.3 训练云默认配置
+
+backend 从 classpath 的 `training-cloud-defaults.yml` 加载两家云的资源默认值，文件位于 `services/backend/src/main/resources/`。分机部署可在 `/etc/xjicloud/application-prod.yml` 顶层手工添加 `training.clouds` 下对应字段并重启 backend；现有向导不会提示填写这些字段。模板路径和字段语义见 [AGENT_CONTEXT §4](AGENT_CONTEXT.md#4-训练流水线图片--模型)。部署仓库不创建、构建或推送训练镜像。
+
+- **阿里云：** 使用已上传的 3DGS 镜像，仍由 `xjicloud.eci-manager.training-image` 指定。实例规格和可选镜像缓存 ID 属于 `training.clouds.aliyun`。
+- **AutoDL：** 使用已有私有训练镜像，在 `training.clouds.autodl` 填入实际 `image-uuid`、GPU 型号与数量、CUDA 版本、CPU/内存/价格范围等有效资源参数。ECI Manager 配置 `eci.autodl.base-url`（环境变量 `ECI_AUTODL_BASE_URL`），通过运行时凭据接口为 `AUTODL` 保存凭据。操作见 [ECI Manager API 文档](../eci-manager/docs/API文档.md)；不要把实际凭据或私有服务地址写入仓库或验收输出。未配置有效资源时，选 AutoDL 的任务会保持排队并报告原因，不会改投阿里云。
+
+独立 ECI 标准档任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)；产品训练仍经用户上传、Redis 和主 backend `TrainingDispatchScheduler` 派发。
 
 backend 在生产 YAML 中同时配置可访问的 `xjicloud.eci-manager.base-url` 和服务间 HTTP 鉴权值 `xjicloud.eci-manager.api-key`。此 API key 用于 `X-Api-Key`，不是阿里云 AccessKey，必须与 ECI Manager `ECI_API_KEY` 一致并存放在受保护的生产 YAML 中；旧环境文件的手工迁移见 §5.6.1。阿里云 ECI/OSS AK/SK 继续由主 backend 云钥列表管理，选用后经现有 `/runtime-credentials` 接口推送给 ECI Manager；不要把 AK/SK 注入训练容器。
 
@@ -553,6 +585,8 @@ xjicloud:
 
 #### 一键部署
 
+目标库为 PostgreSQL 时，必须先完成 [§4.2.1 训练服务商迁移](#421-postgresql-训练服务商迁移)，再运行发布命令。
+
 ```bash
 chmod +x deploy/deploy-backend.sh
 sudo ./deploy/deploy-backend.sh
@@ -648,7 +682,7 @@ DEV_API_PROXY_TARGET=http://your-backend-host
 
 ### 5.4 训练计算
 
-当前不部署服务器 D 常驻 Worker。backend 从 Redis 消费训练任务，调用 ECI Manager 创建 one-shot CCI 容器；旧 `services/gpu-worker/` 仅保留源码，活动 Compose、Kustomize 与部署脚本均不构建或启动它。
+当前不部署服务器 D 常驻 Worker。backend 从 Redis 消费训练任务，调用 ECI Manager 在所选云创建一次性训练资源；旧 `services/gpu-worker/` 仅保留源码，活动 Compose、Kustomize 与部署脚本均不构建或启动它。
 
 ---
 
@@ -819,7 +853,7 @@ curl -i -X OPTIONS "http://114.55.113.49/api/v1/projects" \
 
 ### 5.6 生产环境 — 阿里云 CCI 弹性容器实例
 
-用户上传完成后，主 backend 将任务写入 Redis；主 backend `TrainingDispatchScheduler` 消费队列并调用 ECI Manager 创建 CCI one-shot 容器。调度责任保留在主 backend。
+用户上传完成后还需选择云服务并显式开始训练，主 backend 才将任务写入 Redis。选阿里云时，`TrainingDispatchScheduler` 消费队列并调用 ECI Manager 创建 CCI one-shot 容器；AutoDL 的配置见 [§4.3](#43-训练云默认配置)。调度责任保留在主 backend。
 
 #### 5.6.1 配置已上传的训练镜像
 
@@ -1026,6 +1060,8 @@ sudo systemctl restart xjicloud-backend
 
 
 ## 12. Kubernetes 部署（K3s / ACK）
+
+目标库为 PostgreSQL 时，发布新版 backend 工作负载前先完成 [§4.2.1 训练服务商迁移](#421-postgresql-训练服务商迁移)。
 
 本地 3 VM（192.168.203.133/134/135）可用 K3s 验证完整流水线，清单与脚本见 **[deploy/k8s/README.md](k8s/README.md)**。
 

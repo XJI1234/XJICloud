@@ -3,7 +3,7 @@
 > 供 Cursor / 其他 AI Agent 快速理解本仓库的结构、已实现功能、扩展点与约束。  
 > 用户面向文档见 [../README.md](../README.md)；部署见 [Deploy.md](Deploy.md)。
 
-**最后更新：** 2026-10-09（**当前用户前端是 `apps/web2`**；查看器使用 Native3DGS WebGPU；`apps/web` 已弃用。见 [WEB2_FRONTEND.md](./WEB2_FRONTEND.md)）
+**最后更新：** 2026-11-24（**当前用户前端是 `apps/web2`**；查看器使用 Native3DGS WebGPU；`apps/web` 已弃用。见 [WEB2_FRONTEND.md](./WEB2_FRONTEND.md)）
 
 **Agent 硬门槛（先读再改）：** [TEAM_ENGINEERING.md](./TEAM_ENGINEERING.md) — 编程规则、强制功能验证、强制 Code Review。根目录 [AGENTS.md](../AGENTS.md) 是入口。未验证、未审查的生成代码视为未完成。
 
@@ -13,7 +13,7 @@
 
 **XJICloud** 是一套 **3D Gaussian Splatting（3DGS）建模解决方案云平台**：
 
-- 用户通过 Web 上传图片数据集 → 触发 GPU 算力容器训练（当前为 **mock 算法**）→ 下载产出模型（PLY）
+- 用户通过 Web 上传图片数据集 → 选择阿里云 ECI 或 AutoDL 私有云弹性部署进行 GPU 容器训练 → 下载产出模型（PLY）
 - 用户上传 / 管理 **PLY/SPZ** 模型，用 **Native3DGS WebGPU SDK** 只读查看，用 **SuperSplat** iframe 做高级编辑
 - 管理员通过独立 **Vue Admin 面板** 配置 OSS、监控 Worker 与训练任务
 
@@ -79,7 +79,7 @@ flowchart TB
   subgraph compute [Compute]
     Dispatch[TrainingDispatchScheduler]
     EciManager[eci-manager]
-    Container[ECI_one-shot_container]
+    Container[Aliyun_ECI_or_AutoDL_one-shot_container]
     LegacyApi[legacy_Worker_API_compatibility]
   end
 
@@ -106,7 +106,7 @@ flowchart TB
 | 数据类型 | 存储 | 服务类 |
 |----------|------|--------|
 | PLY/SPZ 模型、viewer.json | **本地磁盘** `{xjicloud.storage.root}` | `LocalFileStoreService` |
-| 图片数据集、训练产出 model.ply | **OSS**（浏览器/ECI one-shot 容器直传） | `OssStorageService` |
+| 图片数据集、训练产出 model.ply | **OSS**（浏览器/一次性训练容器直传） | `OssStorageService` |
 | 元数据（用户、项目、任务、Worker） | **H2（dev）/ PostgreSQL（prod）** | JPA 实体 |
 
 **不要**在未规划的情况下把 PLY/SPZ 模型迁移到 OSS，会破坏 Spark/SuperSplat 现有下载/Range 逻辑。
@@ -157,18 +157,26 @@ users 增加可空唯一 phone、email、organization、profile_completed_at。�
 4. POST /api/v1/datasets/{datasetId}/complete
    → Dataset 变为 READY，不创建任务、不入队
    → 用户点击开始训练后 POST /api/v1/datasets/{datasetId}/training
-   → 创建或重置同一 TrainingJob 为 QUEUED，写入 Redis 待派发队列 xjicloud:jobs
+   → 创建或复用同一 TrainingJob 记录，为本次执行生成新标识并设为 QUEUED，写入 Redis 待派发队列 xjicloud:jobs
 
 5. 主 backend 的 TrainingDispatchScheduler 消费 Redis 并 POST eci-manager `/api/v1/eci/tasks`
-   → 使用本 attempt 稳定的 `clientRequestId`、`storage.mode=keys` 和配置项 `XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` 指向的已上传 3DGS 镜像
-   → 请求使用 `/opt/3dgs/docker/entrypoint.sh` + `shell` + base64 bootstrap；资源为 16 CPU / 60 GiB / 1 GPU、`gn7i-c16g1.4xlarge`、`shm=8Gi`、`maxRuntime=21600` 秒
+   → 使用本次执行的 `provider`、稳定的 `clientRequestId`、`storage.mode=keys` 和所选服务商的训练默认配置
+   → 两家云共用 `/opt/3dgs/docker/entrypoint.sh` + `shell` + base64 bootstrap，ECI Manager 按服务商创建、查询、取消和清理云资源
    → bootstrap 来源为 `eci-manager/scripts/3dgs-bootstrap.py`，backend classpath snapshot 位于 `services/backend/src/main/resources/3dgs-bootstrap.py`；源文件修改须同步 snapshot，并由测试验证字节一致
-   → eci-manager 为输入/输出签发 URL，容器下载图片、运行训练、上传 `output.ply` 后退出；不回调 backend
+   → eci-manager 为输入/输出签发 URL，容器下载图片、运行训练并上传本次执行的产物；不回调 backend
 
 6. backend 轮询已绑定的 ECI task，将 RUNNING 和终态投影到 TrainingJob/SSE
    → 用户 GET /api/v1/jobs/{id}/events 接收粗状态
    → COMPLETED 后 GET /api/v1/jobs/{id} 拿 presigned 下载 URL
 ```
+
+**服务商与执行标识：** `TrainingJob.provider` 保存当前执行选择的 `ALIYUN` 或 `AUTODL`，API 省略选择时默认 `ALIYUN`。一个数据集最多有一个活跃执行；手动重试复用 `jobId`，但生成新的 `client_request_id`（数据库字段）、`clientRequestId`（8081 请求字段），任务详情以 `executionId` 返回同一个值。自动派发重试和恢复则继续使用当前服务商和同一个执行标识，不是新执行；取消或清理尚未确认时不能手动重试。
+
+按 [AutoDL 私有云弹性部署 API 官方文档](https://private.autodl.com/docs/esd_api_doc/)，`image_uuid` 是镜像标识；创建响应的 `deployment_uuid` 和列表项的 `uuid` 是云部署资源标识，不是应用的 `executionId`。此处只记录文档契约，真实云端行为仍待验收。
+
+**产物归属：** 新执行使用独立 OSS 前缀 `projects/{projectId}/datasets/{datasetId}/jobs/{jobId}/{executionId}/`。成功要求本次训练正常完成（写入完成标记）、非空模型已上传且对应云资源已确认清理；旧产物或仅上传了备用 PLY 都不算成功。后端用当前执行身份保护状态，旧派发结果不能覆盖新执行。
+
+**训练默认配置：** backend 通过 Spring Boot 导入 classpath 的 `training-cloud-defaults.yml`（源码在 `services/backend/src/main/resources/`）。`TrainingCloudDefaultsReader` 分别校验 `training.clouds.aliyun`（实例规格、资源、可选镜像缓存和运行上限）与 `training.clouds.autodl`（镜像 UUID、调度资源范围和运行上限等）。阿里云训练镜像仍由 `xjicloud.eci-manager.training-image` 提供。AutoDL 模板未预置可用镜像和资源范围；所选云配置缺失或无效时，任务保持排队并报告原因，不跨云回退。配置和部署见 [Deploy.md §4.3](Deploy.md#43-训练云默认配置)。
 
 8081 的 `STARTING` / `QUEUED` 与实例启动阶段在 8080 保持业务 `QUEUED`，只有明确收到 `RUNNING` 才进入业务 `RUNNING`。任务详情与 SSE 同时带 `computeStatus`、`cloudStatus`、`computeStatusReason`、`cancellationPending`、`cleanupPending` 和 `updatedAt`。`cleanupPending` 只在该 attempt 可能已请求云端且 8081 尚未确认清理时为 true；旧记录及缺失 `cleanupConfirmed` 的响应均按未确认处理。活动 `QUEUED` / `RUNNING` 即使已确认清理仍继续轮询任务终态；FAILED/CANCELLED/COMPLETED 的云端任务则在清理确认前继续轮询，删除和重试也会等待确认。
 
@@ -176,11 +184,11 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 
 新 attempt 发出 ECI 创建请求前，backend 先持久化 `dispatch_request_sent_at`。它与绑定的 `eci_task_id` 一起标识可能存在云资源的 attempt；单独的活动 claim 不代表请求已发出。升级迁移会把旧 `dispatch_claimed_at`（包括缺少 claim 时间的活动旧 claim）保守回填为请求证据；迁移后 `dispatch_claimed_at` 仅在 `dispatch_claim_active` 为 true 时用于判断 lease 是否过期。已知请求未发出的 claim 释放时清空该时间；请求结果不明时保留时间戳供兼容，但清理责任只由 `dispatch_request_sent_at` 表达。取消的本地意向先提交，再尝试从 Redis 队列移除，Redis 故障不会撤销意向。已有 `dispatch_request_sent_at` 的重试继续使用同一 `client_request_id` 解析创建结果。
 
-调度责任留在主 backend：链路为用户上传 → Redis → 主 backend `TrainingDispatchScheduler` → eci-manager → ECI。真云 ECI OSS 预签名 URL 有效期须配置为至少 1440 分钟，以覆盖最长 21600 秒任务和余量。独立 3DGS 标准任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)，不改变上述应用派发链路。
+调度责任留在主 backend：链路为用户上传 → Redis → 主 backend `TrainingDispatchScheduler` → eci-manager → 本次所选训练云。真云 OSS 预签名 URL 有效期须配置为至少 1440 分钟，以覆盖最长 21600 秒任务和余量。独立 3DGS 标准任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)，不改变上述应用派发链路。
 
 **与 PLY/SPZ 模型上传的区别：** 图片数据集走 OSS + 训练队列；PLY/SPZ 走 `/projects/{id}/models/upload` 存本地盘，供查看器加载，**不是**训练输入。
 
-删除数据集和项目会先清理其 OSS 前缀中已存在的对象，再删除数据库记录；云端清理失败时记录保留，可重试。排队、运行或取消/清理尚未收敛时拒绝删除。取消上传先中止 PUT；在途预签名 PUT 仍可能在清理后写入，接受偶发残留。上传可以在当前页面会话内暂停与继续，当前文件结束后停止，继续时从下一文件开始；页面离开或项目切换只中止 PUT 并保留 UPLOADING 记录。真实 OSS/ECI 端到端路径尚未验证；不得删除本机 H2 或云端对象来执行本阶段验证。
+删除数据集和项目会先清理其 OSS 前缀中已存在的对象，再删除数据库记录；云端清理失败时记录保留，可重试。排队、运行或取消/清理尚未收敛时拒绝删除。取消上传先中止 PUT；在途预签名 PUT 仍可能在清理后写入，接受偶发残留。上传可以在当前页面会话内暂停与继续，当前文件结束后停止，继续时从下一文件开始；页面离开或项目切换只中止 PUT 并保留 UPLOADING 记录。AutoDL 真实训练、产物下载、资源清理的端到端路径仍需单独验收；不得删除本机 H2 或云端对象来执行本阶段验证。
 
 **Job 状态枚举：** `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`
 
@@ -238,9 +246,9 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 | POST | `/projects/{id}/datasets` | 创建上传中数据集并返回 presigned URLs |
 | GET | `/projects/{id}/datasets` | 数据集列表与可选训练任务摘要 |
 | POST | `/datasets/{datasetId}/complete` | 确认上传完成，不入队 |
-| POST | `/datasets/{datasetId}/training` | 显式开始或重新训练，复用任务记录 |
+| POST | `/datasets/{datasetId}/training` | 显式开始或重新训练；可传 `{ "provider": "ALIYUN" }` 或 `{ "provider": "AUTODL" }`，省略时默认 `ALIYUN`；复用任务记录但开启新执行 |
 | DELETE | `/datasets/{datasetId}` | 先清理 OSS 前缀，再删除数据集及关联记录 |
-| GET | `/jobs/{id}` | 任务详情 |
+| GET | `/jobs/{id}` | 任务详情含当前 `provider` 与 `executionId` |
 | GET | `/jobs/{id}/events` | **SSE** 进度（需 Authorization，前端用 fetch 流式读） |
 
 **数据库前提：** 数据集解耦版本要求目标库预先具备完整目标 schema，包括 `datasets`、`dataset_assets.dataset_id` 和唯一的 `training_jobs.dataset_id` 等全部业务表、字段与约束；本规格不提供旧数据迁移。旧库不能只运行下面的历史迁移后就直接升级。`application.yml` 中 prod 默认 `ddl-auto: validate` 只校验、不建表或补列；`deploy/config/application-prod.yml.example` 显式设置 `update`，实际生效策略可能被外部配置覆盖，且 `update` 不保证完成旧数据迁移。不得擅自删除或重建现有数据库。
@@ -273,6 +281,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202610
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20261022_01__cloud_access_key_label.sql
 ```
+
+训练服务商字段的 PostgreSQL 升级步骤见 [Deploy.md §4.2.1](Deploy.md#421-postgresql-训练服务商迁移)，不要将该增量迁移当作完整 schema。
 
 ### 6.2 Worker（Bearer worker JWT + 注册时 X-Worker-Secret）
 
@@ -360,7 +370,7 @@ pnpm dev:web-legacy
 1. SuperSplat：使用 `vendors/supersplat` 预编译资源；web2（及旧版 web）`predev`/`prebuild` 自动复制到各自 `public/supersplat`
 2. OSS CORS / 用户 PC 网段防火墙（Deploy.md §5.1.5）
 3. SSE 需 Nginx `proxy_buffering off`
-4. 旧 Worker API 保留兼容语义；活动训练路径使用现有 ECI 3DGS 镜像
+4. 旧 Worker API 保留兼容语义；活动训练路径通过 ECI Manager 使用所选云的 3DGS 镜像
 5. 真云训练格式目前仅有 JPG/JPEG 验证证据；PNG/WebP 尚待确认
 
 ## 12. Agent 约定
