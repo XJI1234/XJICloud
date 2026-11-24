@@ -2,10 +2,13 @@ package com.xjicloud.eci.lifecycle;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -17,7 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -42,7 +45,7 @@ class BootstrapScriptContractTest {
     private final AtomicInteger completionStatus = new AtomicInteger(200);
     private final AtomicInteger artifactUploads = new AtomicInteger();
     private final AtomicInteger completionUploads = new AtomicInteger();
-    private final AtomicLong artifactBytes = new AtomicLong(-1);
+    private final AtomicReference<byte[]> artifactBody = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
@@ -53,29 +56,65 @@ class BootstrapScriptContractTest {
         Files.writeString(imageFile, "jpeg");
         uploadServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         uploadServer.createContext("/output",
-                exchange -> record(exchange, artifactUploads, artifactBytes, uploadStatus));
+                exchange -> record(exchange, artifactUploads, artifactBody, uploadStatus));
         uploadServer.createContext("/completed",
                 exchange -> record(exchange, completionUploads, null, completionStatus));
         uploadServer.start();
     }
 
+    /** 停止只用于本测试的本地上传服务。 */
+    @AfterEach
+    void stopUploadServer() {
+        if (uploadServer != null) {
+            uploadServer.stop(0);
+        }
+    }
+
+    /** 带旧导出和高步数检查点重试时，只交付当前训练写入的字节。 */
     @Test
-    void successfulTrainingUploadsTheArtifactThenTheCompletionMarker() throws Exception {
-        writeTrainingScripts(TRAIN_OK);
-        Path ply = writeResultsPly("point_cloud_100.ply", 64);
+    void retryUploadsOnlyTheCurrentPly() throws Exception {
+        writeStalePly("exports/job-contract.ply");
+        writeStalePly("results/job-contract/ply/point_cloud_900.ply");
+        writeTrainingScriptsWithPly(TRAIN_OK, "current-ply");
 
         ProcessResult result = runBootstrap();
 
         assertThat(result.exitCode()).as(result.output()).isZero();
         assertThat(artifactUploads.get()).isEqualTo(1);
-        assertThat(artifactBytes.get()).isEqualTo(Files.size(ply));
+        assertThat(artifactBody.get()).isEqualTo("current-ply".getBytes(StandardCharsets.UTF_8));
+        assertThat(completionUploads.get()).isEqualTo(1);
+    }
+
+    /** 没有新产物时，无论旧 PLY 在哪个候选位置，都不能上传或标记成功。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"exports/job-contract.ply", "results/job-contract/ply/point_cloud_900.ply"})
+    void retryWithoutNewPlyDoesNotUploadStalePly(String stalePath) throws Exception {
+        writeStalePly(stalePath);
+        writeTrainingScripts(TRAIN_OK);
+
+        ProcessResult result = runBootstrap();
+
+        assertThat(artifactUploads.get()).as("stale PLY must not be uploaded").isZero();
+        assertThat(completionUploads.get()).isZero();
+        assertThat(result.exitCode()).as(result.output()).isNotZero();
+    }
+
+    @Test
+    void successfulTrainingUploadsTheArtifactThenTheCompletionMarker() throws Exception {
+        writeTrainingScriptsWithPly(TRAIN_OK, "current-ply");
+
+        ProcessResult result = runBootstrap();
+
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(artifactUploads.get()).isEqualTo(1);
+        assertThat(artifactBody.get()).isEqualTo("current-ply".getBytes(StandardCharsets.UTF_8));
         assertThat(completionUploads.get()).as("a normal completion writes the marker").isEqualTo(1);
     }
 
     @Test
     void failedTrainingStillUploadsTheDiagnosticPlyButFailsWithoutACompletionMarker() throws Exception {
-        writeTrainingScripts(TRAIN_FAILED);
-        writeResultsPly("point_cloud_100.ply", 64);
+        writeStalePly("exports/job-contract.ply");
+        writeTrainingScriptsWithPly(TRAIN_FAILED, "diagnostic-ply");
 
         ProcessResult result = runBootstrap();
 
@@ -83,6 +122,7 @@ class BootstrapScriptContractTest {
         assertThat(artifactUploads.get())
                 .as("the permitted diagnostic upload is restored")
                 .isEqualTo(1);
+        assertThat(artifactBody.get()).isEqualTo("diagnostic-ply".getBytes(StandardCharsets.UTF_8));
         assertThat(completionUploads.get())
                 .as("a failed run must not write the completion marker")
                 .isZero();
@@ -91,8 +131,7 @@ class BootstrapScriptContractTest {
 
     @Test
     void emptyPlyFailsWithoutUploadingAnEmptyArtifact() throws Exception {
-        writeTrainingScripts(TRAIN_OK);
-        writeResultsPly("point_cloud_100.ply", 0);
+        writeTrainingScriptsWithPly(TRAIN_OK, "");
 
         ProcessResult result = runBootstrap();
 
@@ -114,8 +153,7 @@ class BootstrapScriptContractTest {
 
     @Test
     void artifactUploadFailureFailsTheRunWithoutACompletionMarker() throws Exception {
-        writeTrainingScripts(TRAIN_OK);
-        writeResultsPly("point_cloud_100.ply", 64);
+        writeTrainingScriptsWithPly(TRAIN_OK, "current-ply");
         uploadStatus.set(500);
 
         ProcessResult result = runBootstrap();
@@ -127,8 +165,7 @@ class BootstrapScriptContractTest {
 
     @Test
     void completionMarkerUploadFailureFailsTheRun() throws Exception {
-        writeTrainingScripts(TRAIN_OK);
-        writeResultsPly("point_cloud_100.ply", 64);
+        writeTrainingScriptsWithPly(TRAIN_OK, "current-ply");
         completionStatus.set(500);
 
         ProcessResult result = runBootstrap();
@@ -139,12 +176,12 @@ class BootstrapScriptContractTest {
     }
 
     /** 记录一次上传（产物或完成标记）并按配置状态应答。 */
-    private void record(HttpExchange exchange, AtomicInteger counter, AtomicLong bytes, AtomicInteger status)
+    private void record(HttpExchange exchange, AtomicInteger counter, AtomicReference<byte[]> artifact, AtomicInteger status)
             throws IOException {
         byte[] body = exchange.getRequestBody().readAllBytes();
         counter.incrementAndGet();
-        if (bytes != null) {
-            bytes.set(body.length);
+        if (artifact != null) {
+            artifact.set(body);
         }
         exchange.sendResponseHeaders(status.get(), -1);
         exchange.close();
@@ -161,12 +198,24 @@ class BootstrapScriptContractTest {
         Files.writeString(script, "#!/usr/bin/env bash\nexit " + exitCode + "\n");
     }
 
-    private Path writeResultsPly(String name, int bytes) throws IOException {
-        Path plyDir = Files.createDirectories(
-                root.resolve("results").resolve("job-contract").resolve("ply"));
-        Path ply = plyDir.resolve(name);
-        Files.write(ply, new byte[bytes]);
-        return ply;
+    /** 让假训练脚本在其收到的 ROOT_DIR 中写入本次产物。 */
+    private void writeTrainingScriptsWithPly(int trainExit, String contents) throws IOException {
+        writeTrainingScripts(trainExit);
+        Files.writeString(scripts.resolve("run_gsplat_train.sh"), """
+                #!/usr/bin/env bash
+                set -e
+                ply_dir="$ROOT_DIR/results/$1/ply"
+                mkdir -p "$ply_dir"
+                printf '%%s' '%s' > "$ply_dir/point_cloud_100.ply"
+                exit %d
+                """.formatted(contents, trainExit));
+    }
+
+    /** 模拟此前执行在持久目录中遗留的产物。 */
+    private void writeStalePly(String relativePath) throws IOException {
+        Path ply = root.resolve(relativePath);
+        Files.createDirectories(ply.getParent());
+        Files.writeString(ply, "old-ply");
     }
 
     private ProcessResult runBootstrap() throws Exception {
