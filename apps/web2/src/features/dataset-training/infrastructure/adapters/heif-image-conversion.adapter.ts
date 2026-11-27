@@ -144,6 +144,7 @@ export function createHeifImageConversion(): ImageConversionPort {
         const result = await converter.toJpeg(file, {
           imageId: primary.id,
           quality: 100,
+          background: [255, 255, 255],
           subsampling: '444',
           metadata: { mode: 'preserve-compatible', gps: 'preserve', failureMode: 'required' },
         })
