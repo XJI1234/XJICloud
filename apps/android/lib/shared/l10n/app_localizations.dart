@@ -947,7 +947,7 @@ abstract class AppLocalizations {
   /// No description provided for @datasetValidation.
   ///
   /// In zh, this message translates to:
-  /// **'请选择 1–9999 张非空且可解码的 JPG、PNG 或 WebP 图片；不支持含透明像素的图片和 HEIC。'**
+  /// **'请选择 1–9999 张非空且可解码的 JPG、PNG 或 WebP 图片；支持全不透明图片，不支持含透明像素的图片和 HEIC。'**
   String get datasetValidation;
 
   /// No description provided for @datasetDiscard.

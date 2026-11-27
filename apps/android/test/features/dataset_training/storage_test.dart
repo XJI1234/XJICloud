@@ -107,6 +107,7 @@ void main() {
     final cold = LocalUploadCheckpoint(() => Future.value(root.path));
     final loaded = (await cold.read('u') as Success<DatasetCheckpoint?>).value!;
     expect(loaded.confirmed, {'0001.jpg'});
+    expect(loaded.manifest.files.first.archivedName, '0001.jpg');
     expect(loaded.manifest.files.first.source.fingerprint, 'hash1');
     expect(
       (await cold.read('other') as Success<DatasetCheckpoint?>).value,

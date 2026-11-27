@@ -444,7 +444,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get datasetValidation =>
-      '请选择 1–9999 张非空且可解码的 JPG、PNG 或 WebP 图片；不支持含透明像素的图片和 HEIC。';
+      '请选择 1–9999 张非空且可解码的 JPG、PNG 或 WebP 图片；支持全不透明图片，不支持含透明像素的图片和 HEIC。';
 
   @override
   String get datasetDiscard => '取消上传并清除素材';

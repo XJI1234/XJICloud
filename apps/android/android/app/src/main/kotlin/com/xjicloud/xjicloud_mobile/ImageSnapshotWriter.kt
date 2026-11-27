@@ -14,10 +14,10 @@ internal object ImageSnapshotWriter {
         part: File,
         limit: Long,
         cancelled: () -> Boolean,
-    ): SnapshotStreams.Snapshot = when {
-        sourceType == "image/jpeg" -> copyJpeg(input, part, limit, cancelled)
-        sourceType == "image/png" || sourceType == "image/webp" -> convertToJpeg(input, sourceType, part, limit, cancelled)
-        else -> throw IllegalArgumentException("Unsupported image type")
+    ): SnapshotStreams.Snapshot = if (!ImageMetadata.requiresTranscode(sourceType)) {
+        copyJpeg(input, part, limit, cancelled)
+    } else {
+        convertToJpeg(input, sourceType, part, limit, cancelled)
     }
 
     fun inspect(file: File, cancelled: () -> Boolean): SnapshotStreams.Snapshot {
