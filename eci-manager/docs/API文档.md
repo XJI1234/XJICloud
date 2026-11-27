@@ -2,15 +2,15 @@
 
 > **服务：** `eci-manager`（默认 `http://127.0.0.1:8081`）  
 > **API 前缀：** `/api/v1/eci`  
-> **对应 PRD：** [ECI任务驱动容器编排服务产品需求文档(PRD).md](../../ECI任务驱动容器编排服务产品需求文档(PRD).md) v2.0.3  
-> **更新日期：** 2026-09-21
+> **跨模块设计：** [云资源设计与调用手册](../../docs/CLOUD_RESOURCES.md)
+> **当前 API 契约：** 本文描述当前实现；`docs/prd/` 中的 PRD 是历史需求材料，不代表当前接口状态。
 
 本文面向三类读者：
 
 | 读者 | 建议阅读 |
 |------|----------|
 | 非技术 / 产品 | [§1 业务导读](#1-业务导读非技术) |
-| 对接开发 | [§2 通用约定](#2-通用约定) → [§3 任务 API](#3-任务-api主路径) → [§4 实例 API](#4-实例-api运维调试) → [§5 当前云钥与 HTTP Api-Key](#5-当前云钥与-http-api-key已实现) |
+| 对接开发 | [§2 通用约定](#2-通用约定) → [§3 任务 API](#3-任务-api主路径) → [§4 实例 API](#4-实例-api运维--调试) → [§5 当前云钥与 HTTP Api-Key](#5-当前云钥与-http-api-key--已实现) |
 | 测试 / 联调 | [§7 联调速查](#7-联调速查测试) + [测试说明.md](./测试说明.md) |
 
 ### 状态图例
@@ -19,7 +19,7 @@
 |------|------|
 | **已实现** | 当前版本可调用、可验收 |
 
-**费用提醒：** 真云模式（`eci.mock=false`）会产生阿里云账单。任务在云侧 Succeeded/Failed 或超时后会**自动删除**实例；仍请到控制台确认无残留。手动实例须人工 `DELETE`。
+**费用提醒：** Aliyun ECI 真云调用和 AutoDL Provider 调用均可能产生费用。任务在业务终态或取消后由生命周期流程清理；手动实例不自动清理，须显式 `DELETE`。
 
 ---
 
@@ -27,7 +27,7 @@
 
 ### 1.1 这个服务做什么
 
-调用方提交一个**任务**后，服务会在阿里云上创建一个**弹性容器实例（ECI）**来跑指定镜像（以及可选的启动命令）。容器跑完 → 服务识别结果 → 自动删掉云资源并结束任务。
+调用方提交一个**任务**后，服务按 `provider` 在 Aliyun ECI 或 AutoDL 私有云创建执行资源，运行指定镜像和启动命令；服务识别结果、清理云资源后结束任务。
 
 ### 1.2 任务 vs 手动实例
 
@@ -36,7 +36,7 @@
 | 入口 | 「提交任务」 | 「直接创建容器」 |
 | 关系 | 一个任务对应一个容器 | 没有关联任务 |
 | 谁负责收尾 | 服务自动删（终态 / 超时 / 取消） | 始终需人手动删除 |
-| 镜像 | 可省略；先用请求值，再用当前默认镜像；两者为空时 400 | 可不传，用默认镜像 |
+| 镜像 | 先用请求值，再用 `ECI_DEFAULT_IMAGE`；任务两者均空时 400 | 可省略；使用运行时默认值，默认值为空时仍可能先受理、异步创建再失败 |
 
 ### 1.3 当前能验收什么
 
@@ -44,10 +44,10 @@
 
 1. 提交任务 → 自动创建关联容器  
 2. 查询任务 / 实例状态（创建中 → 运行中 → 成功/失败）  
-3. 取消任务 → 进入 `CANCELLING`，删除完成后变为 `CANCELLED`
-4. 云侧 Succeeded/Failed 或 `maxRuntimeSec` 超时后自动删并回写任务  
-5. Mock 下时间触发终态（`mock-auto-complete-sec`）全流程不调云  
-6. 手动创建 / 删除 / 刷新实例  
+3. 活动态任务取消 → `CANCELLING`，删除完成后变为 `CANCELLED`；已 `FAILED` 任务保留 `FAILED` 并继续清理
+4. 云侧终态后结合本次执行所需的输出证据判定结果，并自动清理
+5. Aliyun ECI 的 Mock 生命周期可由时间触发终态；`eci.mock` 不会 Mock AutoDL Provider
+6. 手动创建 / 删除 / 刷新实例（ECI 与 AutoDL Provider）
 
 ### 1.4 推荐业务心智模型
 
@@ -103,7 +103,7 @@
 | 码 | 场景 |
 |----|------|
 | 200 | 业务成功（含幂等取消/删除成功） |
-| 400 | 参数非法（如任务缺 `image`、非法 `restartPolicy`、`maxRuntimeSec≤0`、未知 `resource`、云钥不成对、mock 下测 ECI、OSS 未配 endpoint/bucket） |
+| 400 | 参数非法（任务缺有效 `image`、任务非法 `restartPolicy`、`maxRuntimeSec≤0`、未知 `resource`、云钥不成对、Mock 下测 ECI、OSS 未配 endpoint/bucket、运行配置字段校验失败）。手动实例校验与任务接口不完全相同，详见 §4.1 |
 | 401 | 缺少或错误的 `X-Api-Key` |
 | 404 | 任务/实例不存在 |
 | 409 | 冲突（如创建中禁止删实例；`SUCCEEDED` 任务无法取消） |
@@ -116,10 +116,10 @@
 | `PENDING` | 已受理，尚未进入创建 | **已实现**（通常极短） |
 | `STARTING` | 正在创建实例或等待 Running | **已实现** |
 | `RUNNING` | 实例已 Running，任务执行中 | **已实现** |
-| `SUCCEEDED` | 云侧成功结束且自动清理完成 | **已实现** |
+| `SUCCEEDED` | 云侧结束状态满足 provider 语义、任务声明的输出证据验证通过，且实例清理完成 | **已实现** |
 | `FAILED` | 创建失败、进程失败、超时等 | **已实现**（含 `failureReason=TIMEOUT`） |
 | `CANCELLING` | 已接受取消，持久化 DELETE 正在收敛；仍是非终态 | **已实现** |
-| `CANCELLED` | 调用方取消且关联实例已 `TERMINATED` 或确认 `NotFound` | **已实现** |
+| `CANCELLED` | 活动态任务被取消且关联实例已 `TERMINATED` 或确认 `NotFound` | **已实现** |
 
 流转：
 
@@ -128,7 +128,11 @@ PENDING → STARTING → RUNNING → SUCCEEDED | FAILED
 STARTING → SUCCEEDED | FAILED
 PENDING / STARTING / RUNNING → CANCELLING → CANCELLED
 非终态 → FAILED（创建失败、超时、云异常）
+FAILED → 保持 FAILED，幂等登记资源清理
 ```
+
+Provider 原始状态说明：Aliyun ECI `Succeeded` 验证任务声明的输出；历史任务未声明输出时兼容为无需产物证据。AutoDL `running` 映射为 `Running`，`stopped` / `finished` 映射为 `Stopped`，失败类状态映射为 `Failed`；对 AutoDL，`Stopped` / `Finished` 即使任务未声明输出，也必须找到本次执行的产物证据，否则任务失败。声明 `XJI_COMPLETION_OSS_KEY` 时，该完成标记也须非空。
+
 
 ### 2.5 实例状态（`InstanceStatus`）
 
@@ -147,9 +151,9 @@ RUNNING → STOPPING → TERMINATED
 
 ### 2.6 默认配置（未传字段时）
 
-| 配置键 | 默认值（`application.yml`） | 说明 |
-|--------|---------------------------|------|
-| `eci.default-image` | `nginx:alpine` | 请求未提供非空 `image` 时，任务与手动实例均使用当前默认值；任务请求值优先。cloud profile 常改为 VPC 镜像 |
+| 配置键 | 代码 / 集中配置默认值 | 说明 |
+|--------|------------------------|------|
+| `ECI_DEFAULT_IMAGE` | 空 | 集中运行配置默认值；旧 `application.yml` 的值不会覆盖它。任务未提供非空 `image` 且默认值为空时返回 400；手动实例可先受理、再异步创建失败。 |
 | `eci.default-cpu` | `1.0` | |
 | `eci.default-memory` | `2.0` | |
 | `eci.default-restart-policy` | `Never` | |
@@ -160,7 +164,7 @@ RUNNING → STOPPING → TERMINATED
 | `eci.failure-log-grace-sec` | `90` | FAILED 落库后 DELETE 动作的持久化 `not-before`（秒）；不阻塞 watcher，`0` 立即执行 |
 | `eci.mock-auto-complete-sec` | `3` | Mock：创建后 N 秒自动迁终态；`<=0` 关闭 |
 | `eci.mock-auto-complete-status` | `Succeeded` | Mock 自动终态：`Succeeded` / `Failed` |
-| `eci.create-timeout-sec` | `300` | P0 tokenized CREATE 动作超时后暴露业务失败；未知结果仍后台用同一 token 恢复。pre-P0 无 token 历史行保持隔离，不自动重放 |
+| `ECI_CREATE_TIMEOUT_SEC` | `1800` | 集中运行配置的创建超时默认值；来源与覆盖顺序见 §5.5。旧 `application.yml` 中的值不是此处有效默认值 |
 | `eci.delete-timeout-sec` | `300` | DELETE 动作登记起的超时告警；不停止清理或重试 |
 | `eci.lifecycle-action.dispatch-interval-ms` | `1000` | 生命周期动作 dispatcher 周期 |
 | `eci.lifecycle-action.batch-size` | `20` | 每轮最多领取动作数 |
@@ -174,20 +178,20 @@ RUNNING → STOPPING → TERMINATED
 
 ### 2.7 本地操作台与元数据 — **已实现**
 
-静态操作台由 8081 同源提供，无 Node 构建。浏览器打开 `http://127.0.0.1:8081/` 后，把 HTTP Api-Key 写入 **sessionStorage**（请求头 `X-Api-Key`）。Mock/真云仍由启动 profile 锁定，页面只展示当前模式。
+静态操作台由 8081 同源提供，无 Node 构建。浏览器打开 `http://127.0.0.1:8081/` 后，把 HTTP Api-Key 写入 **sessionStorage**（请求头 `X-Api-Key`）。页面展示 ECI Mock 状态；`eci.mock=true` 只替换 Aliyun ECI Provider，AutoDL Provider 仍调用配置的 AutoDL endpoint。
 
 `GET /api/v1/eci/meta`（需 Api-Key）返回只读默认规格，**不含** OSS endpoint/bucket/密钥：
 
 | 字段 | 说明 |
 |------|------|
-| `mock` | 是否 Mock Provider |
+| `mock` | Aliyun ECI Provider 是否 Mock；`true` 不代表 AutoDL 也被 Mock |
 | `regionId` | `eci.region-id` |
 | `defaultImage` / `defaultCpu` / `defaultMemory` / `defaultShmSize` / `defaultRestartPolicy` / `defaultMaxRuntimeSec` | 表单预填 |
 | `ossEnabled` | `eci.oss.enabled` |
 | `ossConfigured` | OSS endpoint/bucket/种子钥是否齐全（布尔；无明文） |
 | `taskPollIntervalSec` | 任务 watcher 周期 |
 
-无/错 Key → **401**。启动：`./scripts/start.sh mock`（dev）或 `./scripts/start.sh cloud`（`cloud,local`）。
+无/错 Key → **401**。启动 profile 由部署配置决定；`scripts/start.sh` 参数可能被 `.env` 中的 `SPRING_PROFILES_ACTIVE` 覆盖，启动后应核对实际 profile 和 ECI Provider mode。
 
 ---
 
@@ -207,7 +211,7 @@ RUNNING → STOPPING → TERMINATED
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `clientRequestId` | string | 否 | 可选客户端请求幂等 key；同一 key 在任务记录中唯一，重复提交返回原任务，不再创建实例。任务记录保留期间 key 不可复用；不同 key 创建独立任务 |
-| `image` | string | 否 | 完整镜像地址；非空请求值优先，否则用当前默认镜像；两者为空时返回 400 |
+| `image` | string | 否 | 完整镜像地址；非空请求值优先，否则用 `ECI_DEFAULT_IMAGE`；两者为空时任务提交返回 400。AutoDL 云侧镜像由 `autodl.imageUuid` 指定 |
 | `name` | string | 否 | 未传则 `task-` + UUID 前 8 位 |
 | `command` | string[] | 否 | 覆盖镜像 ENTRYPOINT |
 | `args` | string[] | 否 | 覆盖镜像 CMD |
@@ -221,6 +225,54 @@ RUNNING → STOPPING → TERMINATED
 | `maxRuntimeSec` | integer | 否 | 正整数；默认 `14400`。超时强制删 + `FAILED`/`TIMEOUT` |
 | `env` | object | 否 | 透传到容器的环境变量；与 `storage` 同时存在时，**调用方同名键覆盖** OSS 注入键 |
 | `storage` | object | 否 | OSS 读写契约；缺省或 `null` 时与无 storage 行为一致。有值时须 `eci.oss.enabled` 且配置完整，否则 **400，不落库、不建实例** |
+
+#### Provider 选择与 AutoDL 参数
+
+省略 `provider` 时使用 `ECI`；当前合法值为 `ECI` 和 `AUTODL`。`AUTODL` 请求需要提供 `autodl` 对象及其所需字段，但这些字段在生命周期创建阶段校验：HTTP 提交可能先返回已受理，随后任务异步失败。任务还须解析出非空顶层 `image`；AutoDL 云侧实际镜像由 `autodl.imageUuid` 决定。
+
+**跨服务兼容注意：** 当前主 backend 的调度请求使用 `ALIYUN`，而本服务只接受 `ECI` / `AUTODL`；在两侧 provider 标识统一前，不应认为 Aliyun 主流程端到端可用。
+
+| 字段 | 类型 | 云创建要求 | 说明 |
+|---|---|---|---|
+| `provider` | string | 否 | `ECI`（默认）或 `AUTODL`；其他值（含 `ALIYUN`）不受支持 |
+| `autodl.imageUuid` | string | AUTODL | 私有镜像 UUID |
+| `autodl.gpuNameSet` | string[] | AUTODL | GPU 型号范围 |
+| `autodl.cudaVersion` | integer | AUTODL | CUDA 版本编码，如 `118` |
+| `autodl.gpuCount` | integer | AUTODL | GPU 数量 |
+| `autodl.cpuNumFrom` / `cpuNumTo` | integer | AUTODL | CPU 范围（vCPU） |
+| `autodl.memorySizeFromGiB` / `memorySizeToGiB` | integer | AUTODL | 内存范围（GiB） |
+| `autodl.priceFromMilli` / `priceToMilli` | integer | AUTODL | 价格范围，千分之一元单位 |
+| `autodl.deploymentType` | string | 否 | 部署类型，默认 `Container` |
+| `autodl.reuseContainer` | boolean | 否 | 是否复用容器，默认 `true` |
+
+表中 `AUTODL` 表示成功执行云创建所需字段，不保证提交接口同步返回 400；缺失或非法值可能在异步生命周期阶段使任务失败。
+
+AutoDL 的镜像 UUID、GPU 名称、CUDA、GPU 数量、CPU/内存/价格范围均须有效且范围下限不大于上限；`command` 与 `args` 合成的启动命令不能为空。`deploymentType` / `reuseContainer` 可省略并采用上表默认值。`eci.mock=true` 不模拟 AutoDL；本地 AutoDL 测试须将 `ECI_AUTODL_BASE_URL` 指向隔离假服务。
+
+示例：
+
+```json
+{
+  "provider": "AUTODL",
+  "image": "<container-image-reference>",
+  "command": ["python3"],
+  "args": ["-c", "print('hello')"],
+  "autodl": {
+    "imageUuid": "<autodl-image-uuid>",
+    "gpuNameSet": ["<gpu-model>"],
+    "cudaVersion": 118,
+    "gpuCount": 1,
+    "cpuNumFrom": 4,
+    "cpuNumTo": 16,
+    "memorySizeFromGiB": 16,
+    "memorySizeToGiB": 64,
+    "priceFromMilli": 100,
+    "priceToMilli": 9000
+  }
+}
+```
+
+这是占位请求示例，不可直接用于真实云。有效 endpoint、镜像和 Token 的使用可能产生费用。
 
 #### `storage` 子字段
 
@@ -278,7 +330,7 @@ OSS 联调（`mode=test` + 联调镜像）：
 ```json
 {
   "name": "oss-smoke",
-  "image": "crpi-urdof1biefqsi8uj-vpc.cn-hangzhou.personal.cr.aliyuncs.com/ylif4/eci-oss-test:latest",
+  "image": "<your-authorized-vpc-acr-image>",
   "command": ["python3", "/app/run.py"],
   "maxRuntimeSec": 600,
   "storage": {
@@ -310,7 +362,7 @@ OSS 联调（`mode=test` + 联调镜像）：
 | `maxRuntimeSec` | integer | |
 | `env` | object | 含合并后的 OSS 注入键（若请求带了 `storage`） |
 | `failureReason` | string \| null | 失败短原因（如 `TIMEOUT` / 云侧 exitCode 摘要） |
-| `containerLogTail` | string \| null | 失败/超时时删实例前抓取的容器日志尾部；成功为 `null` |
+| `containerLogTail` | string \| null | 失败/超时清理时的日志字段；Aliyun ECI 尝试取真实日志，AutoDL 返回不支持下载说明；成功为 `null` |
 | `startedAt` / `endedAt` | instant \| null | |
 | `createdAt` / `updatedAt` | instant | |
 
@@ -381,7 +433,7 @@ OSS 联调（`mode=test` + 联调镜像）：
 - 已是 `FAILED` → 保留 `FAILED`、`failureReason`、日志和 `endedAt`，幂等登记关联 DELETE 清理
 - 已是 `SUCCEEDED` → **409**，不可取消
 
-`cleanupConfirmed` 仅表示本地生命周期已有实例清理证据；DELETE 请求受理本身不算确认。无 cloudId 时，只有能证明 CREATE 未发出才可本地收敛；已发出的 CREATE 使用同一 `clientToken` 恢复，未知旧 CREATE 保持隔离。
+`cleanupConfirmed` 仅表示本地生命周期已有实例清理证据；DELETE 请求受理本身不算确认。无 cloudId 时，只有能证明 CREATE 未发出才可本地收敛；Aliyun ECI 已发出的 CREATE 使用同一 `clientToken` 恢复，未知旧 CREATE 保持隔离；AutoDL 按稳定部署名做列表对账。
 
 ---
 
@@ -391,20 +443,20 @@ OSS 联调（`mode=test` + 联调镜像）：
 
 | 行为 | 说明 | 状态 |
 |------|------|------|
-| 云侧 `Succeeded` → 删实例 → 任务 `SUCCEEDED` | 仅实例已 `TERMINATED` 后落成功 | **已实现** |
-| 云侧 `Failed` → 抓日志 → 落库 → 持久化 not-before → 删实例 → 任务 `FAILED` | `Never`；含 `containerLogTail`，不阻塞 watcher | **已实现** |
+| 云侧成功候选 → 验证输出证据 → 清理实例 → 任务 `SUCCEEDED` | Aliyun ECI `Succeeded` 对未声明输出的历史任务兼容为无需产物证据；AutoDL `Stopped` / `Finished` 必须有本次执行产物证据，即使未声明输出也不豁免。声明完成标记时须非空；实例清理确认后落成功 | **已实现** |
+| 云侧 `Failed` → 尝试取日志 → 落库 → 持久化 not-before → 删实例 → 任务 `FAILED` | Aliyun ECI 可取容器日志；AutoDL 不提供日志下载，字段包含不支持说明。取日志失败不阻断清理 | **已实现** |
 | 超过 `maxRuntimeSec` 强制删 | `failureReason=TIMEOUT`，同样先抓日志 | **已实现** |
 | Mock 时间触发终态 | `mock-auto-complete-sec` / `status` | **已实现** |
 
-调用方对接：轮询 `GET /tasks/{id}` 的 `status` 直至终态。
+AutoDL `Running` 映射运行中；`Stopped` / `Finished` 仅是成功候选，必须验证本次执行产物证据；失败类状态映射为失败，其他状态继续等待。调用方轮询 `GET /tasks/{id}` 直至本地任务终态。
 
 ### 3.6 P0 生命周期可靠性语义 — **已实现**
 
-- 创建和删除均写入 `eci_lifecycle_action`，dispatcher 每秒最多领取 20 条动作；每个 processor 步骤最多调用一次 Create、Describe 或 Delete，不在线程内 `sleep`。
-- P0 CREATE 的 `ClientToken` 固定为本地实例 UUID 字符串，阿里云请求同时写入 `xjicloud-local-instance-id` Tag。网络、超时或服务端等未知 P0 CREATE 结果必须使用同一 token 重试；即使 `create-timeout-sec` 已暴露业务失败，动作仍会后台恢复并在取得 cloudId 后清理。pre-P0 无 token 的历史 CREATE 会被隔离为 `WAITING`，不调用 Create 或自动查云；首次处理只记录含 `actionId`/`instanceId` 的安全 ERROR，需人工核对后再由 DBA 恢复。
+- 创建和删除均写入 `eci_lifecycle_action`，dispatcher 每秒最多领取 20 条动作；Aliyun ECI 生命周期动作通常每轮调用一个云 API；状态查询失败诊断可能额外调用容器日志 API。AutoDL 创建恢复会先按稳定部署名查询列表，可能分页后再创建；当前最多读取 10 页、每页 100 条，无法可靠对账时保持动作待重试。目标云分页语义仍未真云核实。
+- Aliyun ECI CREATE 的 `ClientToken` 固定为本地实例 UUID，并写入 `xjicloud-local-instance-id` Tag；未知结果使用相同 token 恢复。无 token 的历史 ECI CREATE 隔离为 `WAITING`，不自动重放。AutoDL 不使用 Aliyun 的 token/tag 契约，而按稳定部署名查询列表对账；目标云字段/分页语义仍待真云核实。
 - DELETE 失败记录 `lastError`，按 2 秒起、300 秒封顶的指数退避无限重试；`delete-timeout-sec` 只产生超时告警，不停止清理。实例本地状态保持 `STOPPING`，直到云侧 `Deleted`/`NotFound` 才为 `TERMINATED`。
 - Failed/TIMEOUT 的硬顺序仍是抓取容器日志、持久化任务失败与日志、登记 `failure-log-grace-sec` 的 not-before，再由动作 dispatcher 清理；not-before 不阻塞 watcher。
-- Mock 本地可验证崩溃窗口重启、tokenized 未知 CREATE 重试、legacy CREATE 隔离、DELETE 前两次失败后成功、取消 `CANCELLING → CANCELLED` 收敛；真云 Create/Delete 需要明确授权、有效配置并承担费用，自动化测试不访问真云。
+- 自动化测试可验证 Aliyun ECI Mock 生命周期；AutoDL 测试使用假 HTTP 服务，`eci.mock=true` 不能保证 AutoDL API 不出网。真云调用须核对 endpoint 并获明确授权。
 
 ---
 
@@ -421,12 +473,14 @@ OSS 联调（`mode=test` + 联调镜像）：
 
 异步创建，立即返回，`status` 多为 `CREATING`。勿期望 POST 直接得到 `RUNNING`。
 
-#### 请求体（均可选）
+#### 请求体
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
+| `provider` | string | `ECI`（默认）或 `AUTODL` |
+| `autodl` | object | `provider=AUTODL` 时必填；参数结构见 §3.1 |
 | `name` | string | 未传则 `demo-` + UUID 前 8 位 |
-| `image` | string | 未传用 `eci.default-image` |
+| `image` | string | 未传使用运行时默认值；默认值允许为空。无有效镜像时接口仍可能受理，随后异步创建失败 |
 | `cpu` / `memory` | number | 默认见 §2.6 |
 | `env` | object | 透传环境变量 |
 | `instanceType` | string | 可选 ECS 规格 |
@@ -436,7 +490,7 @@ OSS 联调（`mode=test` + 联调镜像）：
 | `restartPolicy` | string | 默认 `Never` |
 | `command` / `args` | string[] | 覆盖 ENTRYPOINT / CMD |
 
-> 创建时可传 `restartPolicy` / `command` / `args` / `instanceType` / `gpu` / `imageSnapshotId` / `shmSize`，会落库并调云；**当前 `InstanceResponse` 响应体不含这些字段**（以任务详情或后续版本为准）。
+> 手动实例也按 `provider` 路由至 Aliyun ECI 或 AutoDL。请求字段均可选不代表云端必需字段满足；创建异步受理后仍可能失败。手动实例与任务 API 的 `restartPolicy` 校验并不完全相同。当前响应不回显全部创建字段。
 
 #### 请求示例（真云推荐 VPC 镜像）
 
@@ -474,7 +528,7 @@ GPU 示例（贵、看库存；测完必须删）：
 | `image` | string | |
 | `cpu` / `memory` | number | |
 | `status` | enum | 见 §2.5 |
-| `cloudInstanceId` | string \| null | 云侧 ID；Mock 形如 `mock-eci-...` |
+| `cloudInstanceId` | string \| null | 云侧 ID；Aliyun ECI Mock 形如 `mock-eci-...`；AutoDL 为部署 UUID |
 | `cloudStatus` | string \| null | 最近一次云侧状态字符串 |
 | `env` | object | |
 | `failureReason` | string \| null | |
@@ -525,7 +579,7 @@ GPU 示例（贵、看库存；测完必须删）：
 
 8081 每种资源只持有**一把当前凭据**：`ECI_OPENAPI` / `OSS` 为成对 AccessKey，`AUTODL` 为单个 Token（AutoDL 私有云弹性部署 API），可通过 GET/PUT 热切、落盘、测通；以下凭据语义与 HTTP Api-Key 配置鉴权相互独立。
 
-- 8081 不提供多钥目录或按 id 选钥。主后端 8080 已维护统一 AK 目录，并通过本节接口测试和推送选用的当前钥，见[云访问密钥管理说明](./云访问密钥管理说明.md)。
+- 8081 不提供多钥目录或按 id 选钥。主后端 8080 的密钥目录仅管理 `ECI_OPENAPI` 和 `OSS`；AutoDL Token 直接通过本节 8081 API 管理，不属于 8080 AK 目录。见[云访问密钥管理说明](./云访问密钥管理说明.md)。
 - GET / 响应 / 日志**永不返回 SK**（只给 `accessKeyHint`）。
 - 均需 `X-Api-Key`。无钥或错钥 → **401**，文案「无效或缺失的 Api-Key」。
 - 本期**不能**清空当前钥（避免误切 IMDS）。要换钥就 PUT 新的一对。
@@ -566,7 +620,7 @@ GPU 示例（贵、看库存；测完必须删）：
 | `mock` | 当前是否 `eci.mock=true` |
 | `resources.*.configured` | 该 resource 是否已有当前凭据（ECI/OSS 需成对；AUTODL 需非空 Token） |
 | `resources.*.accessKeyHint` | 脱敏提示 `CredentialHint.mask(凭据)`；未配置为 `""`；AUTODL 为脱敏 Token |
-| `resources.*.mode` | `MOCK`（仅 ECI 且 mock）/ `STATIC_AK` / `TOKEN`（AUTODL）/ 当前钥为空时的 `INSTANCE_PROFILE` 或 `DEFAULT_CHAIN` |
+| `resources.*.mode` | ECI：`MOCK` / `STATIC_AK` / `INSTANCE_PROFILE` / `DEFAULT_CHAIN`；OSS：`STATIC_AK` 或未配置时 `null`；AUTODL：`TOKEN` |
 
 ### 5.2 设置当前钥并热切换
 
@@ -632,7 +686,7 @@ HTTP 分层：
 
 失败探测：`ok=false`，`detail` 为可读原因，仍无 SK。
 
-探测只走 STATIC_AK（禁止 IMDS / 默认链）：ECI 为临时 `DescribeContainerGroups` Limit=1；OSS 为临时 S3 `ListObjectsV2 maxKeys=1`（endpoint/bucket 仍来自 `eci.oss.*`）。
+ECI / OSS 草稿探测使用 STATIC_AK 临时客户端（不回退 IMDS / 默认链）：ECI 调 `DescribeContainerGroups` Limit=1；OSS 调 S3 `ListObjectsV2 maxKeys=1`。AutoDL 使用当前或草稿 Token 调官方只读列部署接口。
 
 AUTODL 探测只用官方只读接口 `POST /api/v1/dev/deployment/list`（`page_index=1`、`page_size=1`），**不创建任何计费资源**；`Authorization` 头传草稿或当前 Token。有效 Token（HTTP 200 且 `code=Success`）→ `ok=true`；401/403 → `ok=false` +「Token 无效或权限不足」；连不上或超时 → `ok=false` +「连接失败」；响应非 JSON 或 `code!=Success` 同样如实返回原因。CI / `mvn test` 只连本机假服务，不连真云。
 
@@ -680,6 +734,60 @@ Mock 下 `resource=ECI_OPENAPI` 的 test 期望 **400**。真云测 ECI 须 `eci
 - 主后端调用 8081 时仍传部署配置中的 `X-Api-Key`，不依赖 H2 旧行。
 - 升级时 H2 中可能残留旧 `eci.api-key`、`previous`、`previous-expires-at` 行，但新版本全部忽略，不能覆盖配置或继续授权。曾通过旧 PUT 轮换过的部署，升级前必须把当时仍有效的当前 HTTP Api-Key 回写到受保护的 env/yml，再停止旧版本并启动新版本；只回写当前有效钥，不回写已撤销或仅处于旧重叠窗口的钥。
 - HTTP Api-Key 不写入日志、响应、静态控制台或本文档明文。
+
+---
+
+### 5.5 云资源运行配置 — **已实现**
+
+以下非密钥配置接口均需 `X-Api-Key`。请求体为「配置键 → 字符串值」Map；布尔和数字也传文本。响应返回 `network`、`oss`、`advanced` 三组字段及 `source`。优先级：数据库覆盖 > 环境变量 > 集中默认值。`DELETE` 删除该组数据库覆盖后重新解析，不修改环境变量。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| `GET` | `/api/v1/eci/runtime-config` | 读取三类配置的最终值、来源和校验元数据 |
+| `PUT` | `/api/v1/eci/runtime-config/network` | 保存网络分类 |
+| `PUT` | `/api/v1/eci/runtime-config/oss` | 保存 OSS 分类 |
+| `PUT` | `/api/v1/eci/runtime-config/advanced` | 保存高级分类 |
+| `DELETE` | `/api/v1/eci/runtime-config/network` | 恢复网络分类环境/默认值 |
+| `DELETE` | `/api/v1/eci/runtime-config/oss` | 恢复 OSS 分类环境/默认值 |
+| `DELETE` | `/api/v1/eci/runtime-config/advanced` | 恢复高级分类环境/默认值 |
+
+响应结构（下例仅展示字段形状，实际返回完整字段）：
+
+```json
+{
+  "success": true,
+  "message": null,
+  "data": {
+    "network": {
+      "id": "network",
+      "label": "网络",
+      "fields": [{"key": "ECI_REGION_ID", "value": "cn-hangzhou", "source": "default", "valueType": "TEXT"}]
+    },
+    "oss": {"id": "oss", "label": "OSS", "fields": []},
+    "advanced": {"id": "advanced", "label": "高级", "fields": []}
+  }
+}
+```
+
+`source` 为 `database`、`environment` 或 `default`。单字段还包含显示名、分组、是否允许空值和验证说明。
+
+配置键：
+
+| 分类 | 键 |
+|---|---|
+| network | `ECI_REGION_ID`, `ECI_VPC_ID`, `ECI_VSWITCH_ID`, `ECI_SECURITY_GROUP_ID` |
+| oss | `ECI_OSS_ENABLED`, `ECI_OSS_ENDPOINT`, `ECI_OSS_REGION`, `ECI_OSS_BUCKET`, `ECI_OSS_PATH_STYLE_ACCESS`, `ECI_OSS_PRESIGN_EXPIRATION_MINUTES` |
+| advanced | `ECI_DEFAULT_IMAGE`, `ECI_DEFAULT_SHM_SIZE`, `ECI_CREATE_TIMEOUT_SEC`, `ECI_FAILURE_LOG_TAIL_LINES`, `ECI_FAILURE_LOG_GRACE_SEC` |
+
+集中默认值中默认镜像为空、创建超时为 `1800` 秒。所有字段的默认值和校验规则见 [设计与使用说明](./设计与使用说明.md) §4.5。非法值返回 400 字段错误，不保存也不替换运行时快照；配置只影响后续新任务/操作；任务启动参数和预签名 URL 使用提交时解析值，但终态产物证据检查使用当前 OSS 客户端与 Bucket。活动任务期间切换 OSS Bucket 可能导致旧任务产物校验失败，应视为当前限制。
+
+```bash
+curl -X PUT "$BASE/api/v1/eci/runtime-config/advanced" \
+  -H "X-Api-Key: $ECI_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"ECI_CREATE_TIMEOUT_SEC":"1200"}'
+```
+
+该接口不管理 AccessKey、AutoDL Token 或 HTTP Api-Key，凭据操作见 §5。
 
 ---
 
@@ -750,7 +858,7 @@ curl -s -X DELETE "$BASE/api/v1/eci/instances/<INSTANCE_ID>" \
   -H "X-Api-Key: $ECI_API_KEY"
 ```
 
-逐步命令、轮询与真云准备见 **[测试说明.md](./测试说明.md)**（Mock §3–6；真云 §8）。
+测试命令、隔离边界与真云验收前提见 **[测试说明.md](./测试说明.md)**。本文不提供 AutoDL 真云操作步骤；任何云端写操作均须单独授权。
 
 ---
 
@@ -774,10 +882,11 @@ curl -s -X DELETE "$BASE/api/v1/eci/instances/<INSTANCE_ID>" \
 | 一任务一实例绑定 | `taskId` ↔ `instanceId` | **已实现** |
 | 创建失败 → 任务 `FAILED` | 回写 | **已实现** |
 | 实例 Running → 任务 `RUNNING` | 回写 | **已实现** |
-| 云侧 Succeeded/Failed 后自动删 + 任务终态 | 后台轮询 | **已实现** |
+| 云侧结束态结合所需本次输出证据，清理后写任务终态 | 后台轮询 | **已实现** |
 | `maxRuntimeSec` 超时强制删 | 后台 | **已实现** |
 | Mock 时间触发终态自动删 | `mock-auto-complete-sec` | **已实现** |
 | 当前凭据 GET/PUT | `/api/v1/eci/runtime-credentials` | **已实现**（每 resource 一把当前凭据；`AUTODL` 为单 Token） |
+| 云资源运行配置 GET/PUT/DELETE | `/api/v1/eci/runtime-config` | **已实现**（network / oss / advanced 三类非密钥配置） |
 | 测通草稿或当前凭据 | `POST /runtime-credentials/test` | **已实现**（CI 不连真云） |
 | HTTP Api-Key 配置鉴权 | `eci.api-key` / `ECI_API_KEY` + `X-Api-Key` | **已实现** |
 | 8081 多钥目录 / 按 id 选钥 | — | 由主后端 8080 提供，8081 只保存当前钥 |
@@ -791,4 +900,4 @@ curl -s -X DELETE "$BASE/api/v1/eci/instances/<INSTANCE_ID>" \
 | [设计与使用说明.md](./设计与使用说明.md) | 架构、配置、启动方式 |
 | [测试说明.md](./测试说明.md) | 可复制粘贴的逐步测试 |
 | [../README.md](../README.md) | 工程入口与进度摘要 |
-| [PRD](../../ECI任务驱动容器编排服务产品需求文档(PRD).md) | 产品需求全文 |
+| [任务编排 PRD（历史）](./prd/ECI任务驱动容器编排服务产品需求文档(PRD).md) | 需求来源记录，不代表当前 API 状态 |

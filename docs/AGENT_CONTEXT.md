@@ -101,6 +101,8 @@ flowchart TB
   LegacyApi -.->|仅保留旧 API 兼容| API
 ```
 
+> 云资源跨模块设计、训练 provider、eci-manager API 与生命周期决策见 [云资源设计与调用手册](./CLOUD_RESOURCES.md)；涉及云资源/训练派发时先读该手册，具体 HTTP 字段再查对应模块 API 文档。
+
 ### 3.1 双存储策略（重要）
 
 | 数据类型 | 存储 | 服务类 |
