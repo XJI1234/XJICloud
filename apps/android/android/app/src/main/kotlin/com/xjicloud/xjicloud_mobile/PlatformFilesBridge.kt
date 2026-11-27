@@ -8,7 +8,6 @@ import android.provider.DocumentsContract
 import android.net.Uri
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -71,12 +70,8 @@ class PlatformFilesBridge(private val activity: Activity, channel: MethodChannel
                     else executor.execute {
                         try {
                             val file = File(sources, id)
-                            val digest = MessageDigest.getInstance("SHA-256")
-                            file.inputStream().use { input ->
-                                val buffer = ByteArray(65536)
-                                while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
-                            }
-                            val data = mapOf("sizeBytes" to file.length(), "fingerprint" to hex(digest.digest()))
+                            val snapshot = ImageSnapshotWriter.inspect(file) { closed }
+                            val data = mapOf("sizeBytes" to snapshot.size, "fingerprint" to snapshot.fingerprint)
                             activity.runOnUiThread { if (!closed) result.success(data) }
                         } catch (_: Exception) { activity.runOnUiThread { if (!closed) result.error("source_changed", "Re-select the source", null) } }
                     }
@@ -207,14 +202,13 @@ class PlatformFilesBridge(private val activity: Activity, channel: MethodChannel
                     val id = UUID.randomUUID().toString(); val part = File(sources, "$id.part"); val destination = File(sources, id)
                     created.add(part); created.add(destination)
                     val snapshot = activity.contentResolver.openInputStream(image.uri)?.use { input ->
-                        part.outputStream().use { output ->
-                            val copy = SnapshotStreams.copy(input, output, minOf(MAX_SIZE, available)) { cancellation.get() || closed }
-                            output.fd.sync(); copy
-                        }
+                        ImageSnapshotWriter.write(input, type, part, minOf(MAX_SIZE, available)) { cancellation.get() || closed }
                     } ?: throw IllegalStateException()
-                    require(snapshot.size > 0 && (image.declared < 0 || image.declared == snapshot.size)); checkActive()
+                    require(snapshot.size > 0)
+                    require(ImageMetadata.requiresTranscode(type) || image.declared < 0 || image.declared == snapshot.size)
+                    checkActive()
                     check(part.renameTo(destination))
-                    result.add(mapOf("id" to id, "fileName" to image.name, "relativeName" to image.relative, "contentType" to type, "sizeBytes" to snapshot.size, "fingerprint" to snapshot.fingerprint))
+                    result.add(mapOf("id" to id, "fileName" to image.name, "relativeName" to image.relative, "contentType" to "image/jpeg", "snapshotExtension" to "jpg", "sizeBytes" to snapshot.size, "fingerprint" to snapshot.fingerprint))
                 }
                 activity.runOnUiThread {
                     pending = null
@@ -228,6 +222,5 @@ class PlatformFilesBridge(private val activity: Activity, channel: MethodChannel
         }
     }
     fun dispose() { closed = true; cancelled.set(true); executor.shutdownNow() }
-    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
     companion object { const val REQUEST_MODEL = 5405; const val REQUEST_IMAGES = 5406; const val REQUEST_TREE = 5407; const val MAX_SIZE = 2147483648L; const val RESERVE = 67108864L }
 }

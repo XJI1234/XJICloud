@@ -14,4 +14,9 @@ class ImageMetadataTest {
             try { ImageMetadata.contentType(name, type); fail("Expected validation") } catch (_: IllegalArgumentException) { }
         }
     }
+    @Test fun onlyPngAndWebpSourcesAreTranscodedToJpeg() {
+        assertFalse(ImageMetadata.requiresTranscode("image/jpeg"))
+        assertTrue(ImageMetadata.requiresTranscode("image/png"))
+        assertTrue(ImageMetadata.requiresTranscode("image/webp"))
+    }
 }
