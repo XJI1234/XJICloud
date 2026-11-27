@@ -64,6 +64,7 @@ JPG 输出哈希与源文件哈希一致。PNG 和 WebP 输出均以 JPEG 标记
 - `flutter analyze`：通过。
 - `flutter test`：279 项通过。
 - `flutter build apk --debug --target-platform android-x64 --dart-define=API_BASE_URL=http://10.0.2.2:8080`：通过。
+- `ImageMetadataTest`：3 项通过（使用 Kotlin 编译器对已构建 debug class 单独编译并由 JUnit 运行；Gradle `testDebugUnitTest` 在 `compileDebugKotlin` 阶段超时）。
 - `VITEST_MAX_THREADS=1 pnpm test:web2`：60 个测试文件、327 项通过。
 - 默认并行 `pnpm test:web2` 在无关的 Editor/Model Asset 测试上出现 5 秒超时；同一用例单独运行通过。串行完整套件通过。
 
