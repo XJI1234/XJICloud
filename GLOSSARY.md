@@ -19,3 +19,11 @@ _Avoid_: 数据集, 任务
 **Upload（上传）**:
 把本地文件夹的图片传进某个 Dataset 的过程，不产生训练任务。
 _Avoid_: 提交任务, 发起训练
+
+**Image Conversion（图片转换）**:
+Upload 前把受支持的本地图片规范化为 JPEG 的步骤，不创建 Dataset 或 TrainingJob。
+_Avoid_: 图片压缩, 训练预处理
+
+**GPS Metadata（GPS 元数据）**:
+图片中与位置相关的标准 EXIF 字段，是 Upload 数据的一部分；它不表示 Dataset 或 TrainingJob 的归属位置。
+_Avoid_: 坐标参数, 训练位置
