@@ -9,4 +9,10 @@ internal object ImageMetadata {
         require(mime.isEmpty() || mime == expected || (expected == "image/jpeg" && mime == "image/jpg"))
         return expected
     }
+
+    fun requiresTranscode(contentType: String): Boolean = when (contentType) {
+        "image/jpeg" -> false
+        "image/png", "image/webp" -> true
+        else -> throw IllegalArgumentException()
+    }
 }

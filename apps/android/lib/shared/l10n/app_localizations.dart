@@ -881,7 +881,7 @@ abstract class AppLocalizations {
   /// No description provided for @datasetPolicy.
   ///
   /// In zh, this message translates to:
-  /// **'选择 1–9999 张 JPG、PNG 或 WebP 图片。原图逐张上传，不压缩、不转码；切到后台会暂停发送。'**
+  /// **'选择 1–9999 张 JPG、PNG 或 WebP 图片。JPG 原样上传；PNG/WebP 转为 JPEG；切到后台会暂停发送。'**
   String get datasetPolicy;
 
   /// No description provided for @datasetName.
@@ -947,7 +947,7 @@ abstract class AppLocalizations {
   /// No description provided for @datasetValidation.
   ///
   /// In zh, this message translates to:
-  /// **'请选择 1–9999 张非空 JPG、PNG 或 WebP 图片；文件名、格式和 MIME 必须一致。不支持 HEIC。'**
+  /// **'请选择 1–9999 张非空且可解码的 JPG、PNG 或 WebP 图片；支持全不透明图片，不支持含透明像素的图片和 HEIC。'**
   String get datasetValidation;
 
   /// No description provided for @datasetDiscard.

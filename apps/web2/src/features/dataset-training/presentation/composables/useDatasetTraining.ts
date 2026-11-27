@@ -1,6 +1,8 @@
 import { inject } from 'vue'
 import { CONTAINER_KEY } from '@/shared/di'
-import { buildDatasetArchive } from '../../domain/services/dataset-archive.service'
+import { buildDatasetArchive, buildPreparedDatasetArchive, projectPreparedDataset } from '../../domain/services/dataset-archive.service'
+import { inspectDatasetFolderUseCase, prepareDatasetUseCase } from '../../application/use-cases/prepare-dataset.usecase'
+import { applyFolderRules } from '../../domain/services/dataset-preprocessing.service'
 import { submitDatasetUseCase } from '../../application/use-cases/submit-dataset.usecase'
 import {
   computeStatusCategory,
@@ -15,6 +17,12 @@ export function useDatasetTraining() {
 
   return {
     archiveFolder: buildDatasetArchive,
+    archivePrepared: buildPreparedDatasetArchive,
+    inspectFolder: inspectDatasetFolderUseCase,
+    resolveFolderRules: applyFolderRules,
+    projectPrepared: projectPreparedDataset,
+    prepare: (input: Parameters<typeof prepareDatasetUseCase>[1]) =>
+      prepareDatasetUseCase({ conversion: container.imageConversion }, input),
     submit: (input: Parameters<typeof submitDatasetUseCase>[1]) =>
       submitDatasetUseCase({ jobs: container.jobs, objectStorage: container.objectStorage }, input),
     list: (projectId: string) => container.jobs.listDatasets!(projectId),

@@ -10,8 +10,10 @@ final class SelectedImage {
     required this.contentType,
     required this.sizeBytes,
     this.fingerprint = '',
+    this.snapshotExtension,
   });
   final String sourceId, name, relativeName, contentType, fingerprint;
+  final String? snapshotExtension;
   final int sizeBytes;
 }
 

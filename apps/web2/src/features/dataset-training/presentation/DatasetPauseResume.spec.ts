@@ -69,9 +69,9 @@ async function uploadFixture() {
   })
   Object.defineProperty(input, 'files', { configurable: true, value: files })
   input.dispatchEvent(new Event('change', { bubbles: true }))
-  await nextTick()
   const start = [...root.querySelectorAll('button')].find(item => item.textContent?.trim() === String(i18n.global.t('dataset.startUpload')))
   expect(start).toBeTruthy()
+  await vi.waitFor(() => expect(start!.disabled).toBe(false))
   start!.click()
   await vi.waitFor(() => expect(urls).toEqual(['https://oss.test/1']))
   return { app, root, first, second, urls, signals, jobs, jobWatch }

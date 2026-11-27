@@ -9,9 +9,21 @@ import { useFormatDateTime } from '@/presentation/composables/useAppLocale'
 import { useTransferSpeed } from '@/presentation/composables/useTransferSpeed'
 import { formatBytes } from '@/presentation/format'
 import { formatDomainError } from '@/presentation/errors'
-import { totalArchiveBytes } from '@/features/dataset-training/domain/services/dataset-archive.service'
 import { useDatasetTraining } from '@/features/dataset-training/presentation/composables/useDatasetTraining'
-import type { DatasetArchive } from '@/features/dataset-training/domain/entities/training-job.entity'
+import { DomainError } from '@/shared/domain-error'
+import type {
+  FolderSummary,
+  PreparedDataset,
+  ProcessingRules,
+  SkippedFile,
+} from '@/features/dataset-training/domain/entities/dataset-preprocessing.entity'
+
+type HandlingMode = 'manual' | 'automatic'
+const DETAIL_PAGE_SIZE = 10
+type DetailRow =
+  | { path: string; kind: 'prepared'; archivedName: string | null; action: 'kept' | 'converted' }
+  | { path: string; kind: 'skipped'; reason: SkippedFile['reason']; error: string | null }
+  | { path: string; kind: 'manual' }
 
 const props = defineProps<{
   projectId: string
@@ -29,7 +41,13 @@ const { formatDateTime } = useFormatDateTime()
 
 const folderInputRef = ref<HTMLInputElement | null>(null)
 const datasetName = ref('')
-const archive = ref<DatasetArchive | null>(null)
+const folderSummary = ref<FolderSummary | null>(null)
+const mode = ref<HandlingMode | null>(null)
+const rules = ref<ProcessingRules>({ directories: null, nonImages: null, nonJpeg: null })
+const preparedDataset = ref<PreparedDataset | null>(null)
+const detailPage = ref(0)
+const processing = ref(false)
+let preparationGeneration = 0
 const pending = ref(false)
 let uploadOwner: AbortController | null = null
 const paused = ref(false)
@@ -59,6 +77,9 @@ function cancelUpload() {
 }
 // Leaving interrupts the transfer but retains its uploading record.
 function leaveUpload() {
+  preparationGeneration += 1
+  processing.value = false
+  resetFolder()
   uploadOwner?.abort('leave-page')
   wakeUpload()
   uploadOwner = null
@@ -74,37 +95,237 @@ const { waitView } = wait
 const statusMessage = ref('')
 const errorMessage = ref('')
 
-const totalUploadBytes = computed(() => (archive.value ? totalArchiveBytes(archive.value) : 0))
+const nestedFiles = computed(() => folderSummary.value?.sources.some((source) => source.nested) ?? false)
+const hasRuleCategories = computed(
+  () => folderSummary.value?.sources.some((source) => source.kind !== 'jpeg') ?? false,
+)
+const needsHandlingChoice = computed(() => nestedFiles.value || hasRuleCategories.value)
 
+const folderRuleProjection = computed(() =>
+  folderSummary.value ? training.resolveFolderRules(folderSummary.value, rules.value) : null,
+)
+const preparedProjection = computed(() =>
+  preparedDataset.value ? training.projectPrepared(preparedDataset.value) : null,
+)
+
+const folderClassifications = computed(() => {
+  const sources = folderSummary.value?.sources ?? []
+  return {
+    jpeg: sources.filter((source) => source.kind === 'jpeg').length,
+    nonJpeg: sources.filter((source) => source.kind === 'non-jpeg').length,
+    nonImage: sources.filter((source) => source.kind === 'non-image').length,
+  }
+})
+
+const showNonImageRules = computed(() => (folderRuleProjection.value?.nonImageSources.length ?? 0) > 0)
+const showNonJpegRules = computed(() => (folderRuleProjection.value?.nonJpegSources.length ?? 0) > 0)
+const showManualReselectPrompt = computed(
+  () => mode.value === 'manual' || (folderRuleProjection.value?.manualCategories.length ?? 0) > 0,
+)
+
+const automaticRulesComplete = computed(() => {
+  const projection = folderRuleProjection.value
+  return mode.value === 'automatic' && projection !== null &&
+    projection.unresolvedCategories.length === 0 && projection.manualCategories.length === 0
+})
+
+const canConfirm = computed(
+  () =>
+    !processing.value &&
+    !pending.value &&
+    preparedDataset.value !== null &&
+    preparedProjection.value?.canArchive === true,
+)
+
+const manualSources = computed(() => {
+  const projection = folderRuleProjection.value
+  if (!projection || !mode.value) return []
+  if (mode.value === 'manual') return projection.scopedSources.filter((source) => source.kind !== 'jpeg')
+  return projection.manualCategories.flatMap((category) =>
+    category === 'nonImages' ? projection.nonImageSources : projection.nonJpegSources,
+  )
+})
+
+const detailRows = computed<DetailRow[]>(() => {
+  const projection = preparedProjection.value
+  if (projection) {
+    return projection.entries.map((entry): DetailRow => entry.action
+      ? {
+          path: entry.sourceRelativePath,
+          kind: 'prepared',
+          archivedName: entry.archivedName,
+          action: entry.action,
+        }
+      : {
+          path: entry.sourceRelativePath,
+          kind: 'skipped',
+          reason: entry.reason!,
+          error: entry.error ? formatDomainError(t, entry.error) : null,
+        })
+  }
+  return manualSources.value.map((source) => ({ path: source.relativePath, kind: 'manual' }))
+})
+
+const detailPageCount = computed(() => Math.max(1, Math.ceil(detailRows.value.length / DETAIL_PAGE_SIZE)))
+const visibleDetails = computed(() => detailRows.value.slice(
+  detailPage.value * DETAIL_PAGE_SIZE, (detailPage.value + 1) * DETAIL_PAGE_SIZE,
+))
+
+// Generate a default name from the local time.
 function defaultDatasetName() {
   return t('dataset.defaultName', { time: formatDateTime(new Date()) })
 }
 
-function handleFolderSelect(event: Event) {
+// Map a skipped file reason to its translated label.
+function skippedReasonLabelKey(reason: SkippedFile['reason']) {
+  switch (reason) {
+    case 'directory-excluded': return 'dataset.directoryExcluded'
+    case 'non-image-ignored': return 'dataset.nonImageIgnored'
+    case 'conversion-failed': return 'dataset.conversionFailed'
+  }
+}
+
+// Clear the prepared preview when the rules change.
+function clearPreparedResult() {
+  preparedDataset.value = null
+  detailPage.value = 0
+  statusMessage.value = ''
+  errorMessage.value = ''
+}
+
+// Default to the root only when there are no nested files.
+function rulesForSelection(summary: FolderSummary): ProcessingRules {
+  return {
+    directories: summary.sources.some((source) => source.nested) ? null : 'root-only',
+    nonImages: null,
+    nonJpeg: null,
+  }
+}
+
+// Store only the preparation result for the current project and selection.
+async function applyRules(summary: FolderSummary, selectedRules: ProcessingRules, generation: number) {
+  const [error, result] = await training.prepare({ summary, rules: selectedRules })
+  if (generation !== preparationGeneration) return
+  if (error || !result) {
+    preparedDataset.value = null
+    errorMessage.value = formatDomainError(t, error)
+    if (error?.code === 'DATASET_MANUAL_REQUIRED') {
+      statusMessage.value = t('dataset.manualReselect')
+    }
+    return
+  }
+
+  preparedDataset.value = result
+  detailPage.value = 0
+  const projection = training.projectPrepared(result)
+  if (projection.archiveError === 'DATASET_NO_IMAGES') {
+    statusMessage.value = t('dataset.noImagesPrepared')
+    return
+  }
+  if (projection.archiveError === 'DATASET_TOO_MANY_IMAGES') {
+    errorMessage.value = formatDomainError(t, new DomainError('DATASET_TOO_MANY_IMAGES'))
+    return
+  }
+  statusMessage.value = ''
+}
+
+// Drop the selected folder and its derived state together.
+function resetFolder() {
+  folderSummary.value = null
+  mode.value = null
+  rules.value = { directories: null, nonImages: null, nonJpeg: null }
+  clearPreparedResult()
+}
+
+// Inspect folder files, taking the direct path for a flat JPEG-only selection.
+async function handleFolderSelect(event: Event) {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
-  errorMessage.value = ''
-  const [error, data] = training.archiveFolder(files)
-  if (error || !data) {
-    archive.value = null
-    errorMessage.value = formatDomainError(t, error)
-    return
+  if (files.length === 0 || processing.value || pending.value) return
+
+  resetFolder()
+  const generation = ++preparationGeneration
+  processing.value = true
+
+  try {
+    const [error, summary] = await training.inspectFolder(files)
+    if (generation !== preparationGeneration) return
+    if (error || !summary) {
+      errorMessage.value = formatDomainError(t, error)
+      return
+    }
+
+    folderSummary.value = summary
+    rules.value = rulesForSelection(summary)
+    if (!datasetName.value.trim()) datasetName.value = defaultDatasetName()
+
+    const isDirectJpegFolder = summary.sources.length > 0 && summary.sources.every(
+      (source) => !source.nested && source.kind === 'jpeg',
+    )
+    if (isDirectJpegFolder) {
+      await applyRules(summary, rules.value, generation)
+    }
+  } catch (error) {
+    if (generation === preparationGeneration) errorMessage.value = formatDomainError(t, error)
+  } finally {
+    if (generation === preparationGeneration) processing.value = false
   }
-  archive.value = data
-  if (!datasetName.value.trim()) {
-    datasetName.value = defaultDatasetName()
-  }
-  statusMessage.value = t('dataset.archived', {
-    count: data.files.length,
-    size: formatBytes(totalUploadBytes.value),
-  })
 }
 
+// Switch between manual and automatic handling.
+function selectMode(nextMode: HandlingMode) {
+  if (processing.value || pending.value) return
+  mode.value = nextMode
+  clearPreparedResult()
+}
+
+// Update which directories are included.
+function selectDirectoryScope(scope: NonNullable<ProcessingRules['directories']>) {
+  if (processing.value || pending.value) return
+  rules.value = { ...rules.value, directories: scope }
+  clearPreparedResult()
+}
+
+// Update how non-image files are handled.
+function selectNonImageRule(rule: NonNullable<ProcessingRules['nonImages']>) {
+  if (processing.value || pending.value) return
+  rules.value = { ...rules.value, nonImages: rule }
+  clearPreparedResult()
+}
+
+// Update how non-JPEG images are handled.
+function selectNonJpegRule(rule: NonNullable<ProcessingRules['nonJpeg']>) {
+  if (processing.value || pending.value) return
+  rules.value = { ...rules.value, nonJpeg: rule }
+  clearPreparedResult()
+}
+
+// Apply explicitly selected preprocessing rules before enabling upload.
+async function processFolder() {
+  const summary = folderSummary.value
+  if (!summary || !automaticRulesComplete.value || processing.value || pending.value) return
+  clearPreparedResult()
+  const generation = ++preparationGeneration
+  processing.value = true
+  try {
+    await applyRules(summary, rules.value, generation)
+  } catch (error) {
+    if (generation !== preparationGeneration) return
+    preparedDataset.value = null
+    errorMessage.value = formatDomainError(t, error)
+    statusMessage.value = t('dataset.manualReselect')
+  } finally {
+    if (generation === preparationGeneration) processing.value = false
+  }
+}
+
+// Submit the prepared archive through the existing resumable upload flow.
 async function uploadArchive() {
-  if (pending.value) return
-  if (!archive.value) {
-    errorMessage.value = t('dataset.selectFolderFirst')
+  if (!preparedDataset.value || !canConfirm.value) return
+  const [archiveError, archive] = training.archivePrepared(preparedDataset.value.images)
+  if (archiveError || !archive) {
+    errorMessage.value = formatDomainError(t, archiveError)
     return
   }
   const owner = new AbortController()
@@ -123,7 +344,7 @@ async function uploadArchive() {
       signal: owner.signal,
       projectId: props.projectId,
       name: datasetName.value.trim() || defaultDatasetName(),
-      archive: archive.value,
+      archive,
       onCreated: () => emit('changed'),
       waitForResume: () => waitForResume(owner),
       onFinishing: () => { pausable.value = false },
@@ -156,8 +377,8 @@ async function uploadArchive() {
     }
     emit('changed')
     uploadProgress.value = 100
+    resetFolder()
     statusMessage.value = t('dataset.uploadComplete')
-    archive.value = null
     wait.showDone(t('wait.done'), 100, speedLabel.value)
   } finally {
     if (uploadOwner === owner) { pending.value = false; pausable.value = false; paused.value = false; uploadOwner = null }
@@ -171,21 +392,152 @@ async function uploadArchive() {
       <div>
         <h3 class="section-title">{{ t('dataset.title') }}</h3>
       </div>
-      <span class="cloud-badge cloud-badge--info">JPG / PNG / WebP</span>
+      <span class="cloud-badge cloud-badge--info">JPG / PNG / WebP / HEIF</span>
     </div>
     <label class="cloud-field">
       <span>{{ t('dataset.nameLabel') }}</span>
-      <input v-model="datasetName" class="cloud-input" type="text" :placeholder="t('dataset.namePlaceholder')" />
+      <input
+        v-model="datasetName"
+        class="cloud-input"
+        type="text"
+        :placeholder="t('dataset.namePlaceholder')"
+        :disabled="pending"
+      />
     </label>
     <div class="dataset-upload-actions">
-      <AppButton :disabled="pending" @click="folderInputRef?.click()">{{ t('dataset.selectFolder') }}</AppButton>
-      <AppButton variant="primary" :disabled="pending || !archive" @click="uploadArchive">
-        {{ pending ? t('common.uploading') : t('dataset.startUpload') }}
+      <AppButton :disabled="processing || pending" @click="folderInputRef?.click()">
+        {{ t('dataset.selectFolder') }}
       </AppButton>
     </div>
-    <input ref="folderInputRef" class="visually-hidden" type="file" webkitdirectory directory multiple @change="handleFolderSelect" />
-    <div v-if="archive" class="dataset-archive-summary">
-      <p>{{ t('dataset.selectedSummary', { count: archive.files.length, size: formatBytes(totalUploadBytes) }) }}</p>
+    <input
+      ref="folderInputRef"
+      class="visually-hidden"
+      type="file"
+      webkitdirectory
+      directory
+      multiple
+      :disabled="processing || pending"
+      @change="handleFolderSelect"
+    />
+
+    <div v-if="folderSummary" class="dataset-folder-summary" aria-live="polite">
+      <p>{{ t('dataset.folderSelected', { name: folderSummary.folderName }) }}</p>
+      <div class="dataset-folder-classification">
+        <span>{{ t('dataset.jpgClassification', { count: folderClassifications.jpeg }) }}</span>
+        <span>{{ t('dataset.nonJpgClassification', { count: folderClassifications.nonJpeg }) }}</span>
+        <span>{{ t('dataset.nonImageClassification', { count: folderClassifications.nonImage }) }}</span>
+      </div>
+    </div>
+
+    <fieldset v-if="folderSummary && needsHandlingChoice" class="dataset-rule-group" :disabled="processing || pending">
+      <legend>{{ t('dataset.handlingMode') }}</legend>
+      <label class="dataset-rule-choice">
+        <input type="radio" name="dataset-mode" :checked="mode === 'manual'" :disabled="processing || pending" @change="selectMode('manual')" />
+        {{ t('dataset.manualMode') }}
+      </label>
+      <label class="dataset-rule-choice">
+        <input type="radio" name="dataset-mode" :checked="mode === 'automatic'" :disabled="processing || pending" @change="selectMode('automatic')" />
+        {{ t('dataset.automaticMode') }}
+      </label>
+    </fieldset>
+
+    <p v-if="showManualReselectPrompt" class="upload-status">{{ t('dataset.manualReselect') }}</p>
+
+    <div v-if="folderSummary && mode" class="dataset-preprocessing-rules">
+      <fieldset v-if="nestedFiles" class="dataset-rule-group" :disabled="processing || pending">
+        <legend>{{ t('dataset.directoryRule') }}</legend>
+        <label class="dataset-rule-choice">
+          <input type="radio" name="dataset-directories" :checked="rules.directories === 'root-only'" :disabled="processing || pending" @change="selectDirectoryScope('root-only')" />
+          {{ t('dataset.rootOnly') }}
+        </label>
+        <label class="dataset-rule-choice">
+          <input type="radio" name="dataset-directories" :checked="rules.directories === 'recursive'" :disabled="processing || pending" @change="selectDirectoryScope('recursive')" />
+          {{ t('dataset.includeSubfolders') }}
+        </label>
+      </fieldset>
+
+      <template v-if="mode === 'automatic'">
+        <fieldset v-if="showNonImageRules" class="dataset-rule-group" :disabled="processing || pending">
+          <legend>{{ t('dataset.nonImageRule') }}</legend>
+          <label class="dataset-rule-choice">
+            <input type="radio" name="dataset-non-images" :checked="rules.nonImages === 'manual'" :disabled="processing || pending" @change="selectNonImageRule('manual')" />
+            {{ t('dataset.manualNonImages') }}
+          </label>
+          <label class="dataset-rule-choice">
+            <input type="radio" name="dataset-non-images" :checked="rules.nonImages === 'ignore'" :disabled="processing || pending" @change="selectNonImageRule('ignore')" />
+            {{ t('dataset.ignoreNonImages') }}
+          </label>
+        </fieldset>
+
+        <fieldset v-if="showNonJpegRules" class="dataset-rule-group" :disabled="processing || pending">
+          <legend>{{ t('dataset.nonJpegRule') }}</legend>
+          <label class="dataset-rule-choice">
+            <input type="radio" name="dataset-non-jpeg" :checked="rules.nonJpeg === 'manual'" :disabled="processing || pending" @change="selectNonJpegRule('manual')" />
+            {{ t('dataset.manualNonJpeg') }}
+          </label>
+          <label class="dataset-rule-choice">
+            <input type="radio" name="dataset-non-jpeg" :checked="rules.nonJpeg === 'convert'" :disabled="processing || pending" @change="selectNonJpegRule('convert')" />
+            {{ t('dataset.convertNonJpeg') }}
+          </label>
+        </fieldset>
+
+        <AppButton :disabled="!automaticRulesComplete || processing || pending" @click="processFolder">
+          {{ t('dataset.processFolder') }}
+        </AppButton>
+      </template>
+    </div>
+
+    <div v-if="preparedDataset || detailRows.length > 0" class="dataset-prepared-summary">
+      <p v-if="preparedProjection" class="dataset-archive-summary">
+        {{ t('dataset.resultSummary', {
+          count: preparedProjection.imageCount,
+          imageSize: formatBytes(preparedProjection.imageBytes),
+          totalSize: preparedProjection.totalBytes === null
+            ? t('dataset.archiveSizeUnavailable')
+            : formatBytes(preparedProjection.totalBytes),
+          scope: t(rules.directories === 'recursive' ? 'dataset.includeSubfolders' : 'dataset.rootOnly'),
+          kept: preparedProjection.actions.kept,
+          converted: preparedProjection.actions.converted,
+          directoryExcluded: preparedProjection.skipped.directoryExcluded,
+          nonImageIgnored: preparedProjection.skipped.nonImageIgnored,
+          conversionFailed: preparedProjection.skipped.conversionFailed,
+        }) }}
+      </p>
+      <p v-if="preparedDataset && preparedDataset.skipped.some((item) => item.reason === 'conversion-failed')" class="upload-status">
+        {{ t('dataset.manualReselect') }}
+      </p>
+      <div v-if="detailRows.length > 0" class="dataset-detail-list" :aria-label="t('dataset.fileDetails')">
+        <ul>
+          <li v-for="row in visibleDetails" :key="row.path" class="dataset-detail-row">
+            <template v-if="row.kind === 'prepared'">
+              <span class="dataset-detail-row__path">{{ row.path }}</span>
+              <span class="dataset-detail-row__result">
+                <template v-if="row.archivedName">{{ row.archivedName }} · </template>{{ t(row.action === 'kept' ? 'dataset.keptAction' : 'dataset.convertedAction') }}
+              </span>
+            </template>
+            <template v-else-if="row.kind === 'manual'">
+              <span class="dataset-detail-row__path">{{ row.path }}</span>
+              <span class="dataset-detail-row__result">{{ t('dataset.manualAction') }}</span>
+            </template>
+            <template v-else>
+              <span class="dataset-detail-row__path">{{ row.path }}</span>
+              <span class="dataset-detail-row__result">{{ t(skippedReasonLabelKey(row.reason)) }}</span>
+              <span v-if="row.error" class="dataset-detail-row__error">{{ row.error }}</span>
+            </template>
+          </li>
+        </ul>
+        <div v-if="detailRows.length > DETAIL_PAGE_SIZE" class="dataset-detail-pagination">
+          <AppButton :disabled="detailPage === 0" @click="detailPage -= 1">{{ t('dataset.previousPage') }}</AppButton>
+          <span>{{ t('dataset.detailPage', { current: detailPage + 1, total: detailPageCount }) }}</span>
+          <AppButton :disabled="detailPage + 1 >= detailPageCount" @click="detailPage += 1">{{ t('dataset.nextPage') }}</AppButton>
+        </div>
+      </div>
+    </div>
+
+    <div class="dataset-upload-actions">
+      <AppButton variant="primary" :disabled="!canConfirm" @click="uploadArchive">
+        {{ pending ? t('common.uploading') : t('dataset.startUpload') }}
+      </AppButton>
     </div>
     <p v-if="statusMessage" class="upload-status">{{ statusMessage }}</p>
     <p v-if="errorMessage" class="upload-error">{{ errorMessage }}</p>
@@ -207,3 +559,115 @@ async function uploadArchive() {
     />
   </section>
 </template>
+
+<style scoped>
+.dataset-upload-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.dataset-folder-summary,
+.dataset-prepared-summary {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dataset-folder-summary p,
+.dataset-archive-summary {
+  margin: 0;
+}
+
+.dataset-folder-classification {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.dataset-rule-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.dataset-rule-group legend {
+  width: 100%;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.dataset-rule-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.dataset-rule-group:disabled .dataset-rule-choice {
+  cursor: default;
+}
+
+.dataset-preprocessing-rules {
+  display: grid;
+  gap: 12px;
+}
+
+.dataset-detail-list {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+}
+
+.dataset-detail-list ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dataset-detail-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, auto);
+  gap: 3px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.dataset-detail-row__path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dataset-detail-row__result,
+.dataset-detail-row__error {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.dataset-detail-row__error {
+  grid-column: 1 / -1;
+}
+
+.dataset-detail-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+}
+
+@media (max-width: 560px) {
+  .dataset-detail-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

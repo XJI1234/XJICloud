@@ -108,6 +108,12 @@ importers:
 
   apps/web2:
     dependencies:
+      '@heif-convert/core':
+        specifier: file:private/HEIF0.1.1/0.1.1/heif-convert-core-0.1.1.tgz
+        version: file:apps/web2/private/HEIF0.1.1/0.1.1/heif-convert-core-0.1.1.tgz
+      '@imagemagick/magick-wasm':
+        specifier: 0.0.44
+        version: 0.0.44
       '@native3dgs/web':
         specifier: file:vendor/native3dgs-web-0.2.2-preview.4.tgz
         version: file:apps/web2/vendor/native3dgs-web-0.2.2-preview.4.tgz(vue@3.5.40(typescript@6.0.3))
@@ -413,6 +419,13 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@heif-convert/core@file:apps/web2/private/HEIF0.1.1/0.1.1/heif-convert-core-0.1.1.tgz':
+    resolution: {integrity: sha512-zDt/kLYLvND09+EzjJvF+++fDXOGbRRD6QpHPGl7cb3Biqdd7lLthrjzqfnJ88rD7kpM4eh8OuYuZ0OWdDGkKQ==, tarball: file:apps/web2/private/HEIF0.1.1/0.1.1/heif-convert-core-0.1.1.tgz}
+    version: 0.1.1
+
+  '@imagemagick/magick-wasm@0.0.44':
+    resolution: {integrity: sha512-J6oieSjlJzamANwtrNAlO+DKnRm49ILtSIWDhtkGn35f/5zS99AXta2gPsZuG9m2JvQbsu3h3CHe14ViXrFD/Q==}
 
   '@intlify/core-base@9.14.5':
     resolution: {integrity: sha512-5ah5FqZG4pOoHjkvs8mjtv+gPKYU0zCISaYNjBNNqYiaITxW8ZtVih3GS/oTOqN8d9/mDLyrjD46GBApNxmlsA==}
@@ -1576,6 +1589,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@heif-convert/core@file:apps/web2/private/HEIF0.1.1/0.1.1/heif-convert-core-0.1.1.tgz': {}
+
+  '@imagemagick/magick-wasm@0.0.44': {}
 
   '@intlify/core-base@9.14.5':
     dependencies:

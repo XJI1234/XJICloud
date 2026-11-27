@@ -31,7 +31,7 @@ function readyDataset(): DatasetRow {
 }
 
 // Start a real component upload with an isolated storage and repository boundary.
-async function startUpload(blockPut = false) {
+async function startUpload(blockPut = false, sourceName = 'photo.jpg') {
   const existingDialogs = new Set(document.querySelectorAll('[role=dialog]'))
   const completion = deferred<Result<DatasetRow>>()
   const projectId = ref('project-old')
@@ -53,7 +53,9 @@ async function startUpload(blockPut = false) {
   })
   const subscribe = vi.fn(() => () => undefined)
   const jobWatch = createJobWatchHub({ jobs, events: { subscribe } })
-  const container = { jobs, objectStorage: { put }, jobWatch,
+  const converted = new File(['converted JPEG'], 'photo.jpg', { type: 'image/jpeg' })
+  const convertToJpeg = vi.fn(async (_file: File) => ok(converted))
+  const container = { jobs, objectStorage: { put }, jobWatch, imageConversion: { convertToJpeg },
     workspace: { getActiveProjectId: () => projectId.value, subscribe: () => () => undefined } } as unknown as Web2Container
   const root = document.createElement('div')
   const app = createApp(defineComponent(() => () => h(DatasetUploadPanel, { projectId: projectId.value, onChanged: changed })))
@@ -63,19 +65,44 @@ async function startUpload(blockPut = false) {
   let mounted = true
   const unmount = () => { if (mounted) { app.unmount(); mounted = false } }
   const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
-  const image = new File(['image'], 'photo.jpg', { type: 'image/jpeg' })
-  Object.defineProperty(image, 'webkitRelativePath', { value: 'set/photo.jpg' })
+  const image = new File(['image'], sourceName)
+  Object.defineProperty(image, 'webkitRelativePath', { value: `set/${sourceName}` })
   Object.defineProperty(input, 'files', { configurable: true, value: [image] })
   input.dispatchEvent(new Event('change', { bubbles: true }))
-  await nextTick()
   const start = [...root.querySelectorAll('button')].find(button => button.textContent?.trim() === String(i18n.global.t('dataset.startUpload')))
   if (!start) throw new Error('Dataset upload button was not rendered')
+  if (sourceName.endsWith('.png')) {
+    await vi.waitFor(() => expect(root.querySelector('[name="dataset-mode"]')).not.toBeNull())
+    expect(start.disabled).toBe(true)
+    expect(jobs.createDataset).not.toHaveBeenCalled()
+    root.querySelectorAll<HTMLInputElement>('[name="dataset-mode"]')[1]!.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+    root.querySelectorAll<HTMLInputElement>('[name="dataset-non-jpeg"]')[1]!.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextTick()
+    const process = [...root.querySelectorAll('button')].find(button => button.textContent?.trim() === i18n.global.t('dataset.processFolder'))!
+    expect(process.disabled).toBe(false)
+    process.click()
+    await vi.waitFor(() => expect(convertToJpeg).toHaveBeenCalledWith(image))
+    expect(jobs.createDataset).not.toHaveBeenCalled()
+  }
+  await vi.waitFor(() => expect(start.disabled).toBe(false))
   start.click()
   await vi.waitFor(() => expect(blockPut ? put : jobs.completeUpload).toHaveBeenCalled())
-  return { root, projectId, jobs, completion, changed, jobWatch, subscribe, put, unmount, existingDialogs }
+  return { root, projectId, jobs, completion, changed, jobWatch, subscribe, put, unmount, existingDialogs, converted }
 }
 
 describe('DatasetUploadPanel upload scope', () => {
+  it('uploads only the confirmed converted file and keeps its original source name in the manifest', async () => {
+    const h = await startUpload(false, 'photo.png')
+    try {
+      expect(h.jobs.createDataset).toHaveBeenCalledWith('project-old', expect.objectContaining({
+        manifest: expect.objectContaining({ files: [expect.objectContaining({ archivedName: '0001.jpg', originalName: 'photo.png', sourceRelativePath: 'photo.png', contentType: 'image/jpeg', sizeBytes: h.converted.size })] }),
+      }), expect.any(String))
+      expect(h.put.mock.calls[0]?.slice(0, 3)).toEqual(['https://oss.example/image', h.converted, 'image/jpeg'])
+      expect(h.jobs.completeUpload).toHaveBeenCalledWith('dataset-old')
+    } finally { h.unmount() }
+  })
+
   it.each(['watch hub clear', 'component unmount', 'project switch'] as const)(
     'does not publish an old completion after %s', async invalidation => {
       const harness = await startUpload()

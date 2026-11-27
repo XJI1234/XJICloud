@@ -21,6 +21,23 @@ SelectedImage image(
   fingerprint: 'hash$i',
 );
 void main() {
+  test('empty MIME uses the explicit source format', () {
+    for (final entry in {
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
+      'webp': 'image/webp',
+    }.entries) {
+      final manifest = (prepareDataset([
+        image(1, name: 'a.${entry.key}', mime: ''),
+      ]) as Success<DatasetManifest>).value;
+      expect(manifest.files.single.contentType, entry.value);
+      expect(
+        manifest.files.single.archivedName,
+        '0001.${entry.key == 'jpeg' ? 'jpg' : entry.key}',
+      );
+    }
+  });
   test(
     'archive accepts one and 9999 images but rejects four-digit overflow',
     () {
@@ -62,6 +79,43 @@ void main() {
     });
     expect(utf8.decode(manifest.bytes), isNot(contains('hash')));
     expect(manifest.totalBytes, 2 + manifest.bytes.length);
+  });
+  test('converted PNG and WebP snapshots archive as JPEG with source names and converted sizes', () {
+    final png = image(
+      2,
+      name: 'photo.png',
+      relative: 'b/photo.png',
+      mime: 'image/jpeg',
+      size: 42,
+    );
+    final webp = image(
+      1,
+      name: 'shot.webp',
+      relative: 'a/shot.webp',
+      mime: 'image/jpeg',
+      size: 17,
+    );
+    final manifest =
+        (prepareDataset([png, webp]) as Success<DatasetManifest>).value;
+
+    expect(manifest.files.map((f) => f.source.sourceId), ['1', '2']);
+    expect(manifest.files.map((f) => f.archivedName), ['0001.jpg', '0002.jpg']);
+    final data = jsonDecode(utf8.decode(manifest.bytes)) as Map;
+    expect(data['files'], [
+      {
+        'archivedName': '0001.jpg',
+        'originalName': 'shot.webp',
+        'contentType': 'image/jpeg',
+        'sizeBytes': 17,
+      },
+      {
+        'archivedName': '0002.jpg',
+        'originalName': 'photo.png',
+        'contentType': 'image/jpeg',
+        'sizeBytes': 42,
+      },
+    ]);
+    expect(manifest.totalBytes, 42 + 17 + manifest.bytes.length);
   });
   test(
     'equal relative names use stable identity and reject duplicate sources',

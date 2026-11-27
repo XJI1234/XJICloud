@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -106,6 +107,7 @@ void main() {
     final cold = LocalUploadCheckpoint(() => Future.value(root.path));
     final loaded = (await cold.read('u') as Success<DatasetCheckpoint?>).value!;
     expect(loaded.confirmed, {'0001.jpg'});
+    expect(loaded.manifest.files.first.archivedName, '0001.jpg');
     expect(loaded.manifest.files.first.source.fingerprint, 'hash1');
     expect(
       (await cold.read('other') as Success<DatasetCheckpoint?>).value,
@@ -122,4 +124,66 @@ void main() {
       isNull,
     );
   });
+  test(
+    'legacy checkpoints keep their confirmed archive names and formats',
+    () async {
+      final root = await Directory.systemTemp.createTemp('xji-dataset-legacy-');
+      addTearDown(() => root.delete(recursive: true));
+      final user = base64Url.encode(utf8.encode('u'));
+      final base = '${root.path}/$user';
+      await File('$base.sources.json').writeAsString(
+        jsonEncode([
+          {
+            'sourceId': '1',
+            'name': 'photo.jpeg',
+            'relativeName': 'photo.jpeg',
+            'contentType': 'image/jpeg',
+            'sizeBytes': 3,
+            'fingerprint': 'hash1',
+          },
+          {
+            'sourceId': '2',
+            'name': 'photo.png',
+            'relativeName': 'photo.png',
+            'contentType': '',
+            'sizeBytes': 4,
+            'fingerprint': 'hash2',
+          },
+          {
+            'sourceId': '3',
+            'name': 'photo.webp',
+            'relativeName': 'photo.webp',
+            'contentType': 'image/webp',
+            'sizeBytes': 5,
+            'fingerprint': 'hash3',
+          },
+        ]),
+      );
+      await File('$base.state.json').writeAsString(
+        jsonEncode({
+          'userId': 'u',
+          'projectId': 'p',
+          'name': 'scan',
+          'jobId': 'j',
+          'phase': 'uploading',
+          'confirmed': ['0001.jpeg', '0002.png', '0003.webp'],
+        }),
+      );
+
+      final loaded = (await LocalUploadCheckpoint(
+        () => Future.value(root.path),
+      ).read('u') as Success<DatasetCheckpoint?>).value!;
+      expect(loaded.manifest.files.map((f) => f.archivedName), [
+        '0001.jpeg',
+        '0002.png',
+        '0003.webp',
+      ]);
+      expect(loaded.manifest.files.map((f) => f.contentType), [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+      ]);
+      expect(loaded.confirmed, {'0001.jpeg', '0002.png', '0003.webp'});
+    },
+  );
 }

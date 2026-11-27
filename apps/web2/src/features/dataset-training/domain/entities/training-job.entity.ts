@@ -67,6 +67,7 @@ export type DatasetManifest = {
   files: Array<{
     archivedName: string
     originalName: string
+    sourceRelativePath?: string
     contentType: string
     sizeBytes: number
   }>

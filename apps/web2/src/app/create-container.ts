@@ -5,6 +5,8 @@ import { createLocalStorageSessionStore } from '@/features/identity/infrastructu
 import { createHttpProjectRepository } from '@/features/project/infrastructure/repositories/http-project.repository'
 import { createLocalWorkspacePersistence } from '@/features/project/infrastructure/repositories/local-workspace.persistence'
 import { createHttpTrainingJobRepository } from '@/features/dataset-training/infrastructure/repositories/http-training-job.repository'
+import { createDatasetImageConversion } from '@/features/dataset-training/infrastructure/adapters/dataset-image-conversion.adapter'
+import type { ImageConversionPort } from '@/features/dataset-training/domain/repositories/image-conversion.port'
 import { createFetchJobEventAdapter } from '@/features/dataset-training/infrastructure/adapters/fetch-job-event.adapter'
 import { createXhrObjectStorage } from '@/features/dataset-training/infrastructure/adapters/xhr-object-storage.adapter'
 import { createJobWatchHub } from '@/features/dataset-training/application/job-watch-hub'
@@ -18,6 +20,7 @@ export type CreateContainerOptions = {
   fetchImpl?: typeof fetch
   baseUrl?: string
   onUnauthorized?: () => void
+  imageConversion?: ImageConversionPort
 }
 
 export function createWeb2Container(options: CreateContainerOptions = {}): Web2Container {
@@ -63,6 +66,7 @@ export function createWeb2Container(options: CreateContainerOptions = {}): Web2C
     jobs,
     jobEvents,
     objectStorage: createXhrObjectStorage(),
+    imageConversion: options.imageConversion ?? createDatasetImageConversion(),
     jobWatch,
     models,
     viewerStorage: createHttpViewerStorage({ http, models }),
