@@ -63,7 +63,7 @@ describe('HEIF conversion metadata policy', () => {
     },
   )
 
-  it('requests full-size JPEG 100/444 and required compatible GPS preservation', async () => {
+  it('requests full-size JPEG 100/444 on an explicit white background with required compatible GPS preservation', async () => {
     const source = new File(
       [await readFile(fixtureUrl('libheif-rainbow-no-gps.heic'))],
       'rainbow.heic',
@@ -81,6 +81,7 @@ describe('HEIF conversion metadata policy', () => {
     expect(options).toMatchObject({
       quality: 100,
       subsampling: '444',
+      background: [255, 255, 255],
       metadata: {
         mode: 'preserve-compatible',
         gps: 'preserve',
@@ -88,5 +89,63 @@ describe('HEIF conversion metadata policy', () => {
       },
     })
     expect(options).not.toHaveProperty('resize')
+  })
+
+  it('rejects a source with GPS when the converted JPEG cannot preserve it', async () => {
+    core.inspect.mockResolvedValueOnce({
+      fileId: 'fixture',
+      brands: ['heic'],
+      images: [{
+        id: 'primary',
+        isPrimary: true,
+        codedWidth: 452,
+        codedHeight: 462,
+        displayWidth: 451,
+        displayHeight: 461,
+        gps: 'present',
+        representations: [{
+          id: 'sdr',
+          kind: 'sdr',
+          bitDepth: 8,
+          support: 'supported',
+          reasons: [],
+        }],
+      }],
+      warnings: [],
+    })
+    core.toJpeg.mockResolvedValueOnce({
+      blob: new Blob([new Uint8Array([0xff, 0xd8])], { type: 'image/jpeg' }),
+      mimeType: 'image/jpeg',
+      width: 451,
+      height: 461,
+      colorReport: {
+        sourceKind: 'sdr',
+        sourceRepresentation: 'sdr',
+        outputSpace: 'srgb',
+        path: [],
+        toneMapped: false,
+        gainMapApplied: false,
+        assumptions: [],
+      },
+      metadataReport: {
+        fields: [],
+        gps: 'absent',
+        missingRequired: ['GPSLatitude'],
+        exifBytes: 0,
+        xmpBytes: 0,
+        iccBytes: 0,
+      },
+      warnings: [{
+        code: 'METADATA_PRESERVATION_FAILED',
+        stage: 'metadata',
+        message: 'GPS could not be preserved',
+      }],
+      timingsMs: {},
+    })
+
+    const [error, output] = await createHeifImageConversion().convertToJpeg(new File([], 'photo.heic', { type: 'image/heic' }))
+
+    expect(error?.code).toBe('DATASET_CONVERSION_METADATA_FAILED')
+    expect(output).toBeNull()
   })
 })
