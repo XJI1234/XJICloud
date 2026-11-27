@@ -9,6 +9,16 @@ SDK="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"
 AVD="${AVD_NAME:-XJICloud_API35}"
 APK="${APK_PATH:-$REPO_ROOT/apps/android/build/app/outputs/flutter-apk/app-debug.apk}"
 LOG="${EMULATOR_LOG:-/tmp/xjicloud-emulator.log}"
+API_BASE_URL="${API_BASE_URL:-http://10.0.2.2:8080}"
+FLUTTER="${FLUTTER_BIN:-$(command -v flutter || true)}"
+
+if [ -z "$FLUTTER" ] && [ -x "$HOME/flutter/bin/flutter" ]; then
+  FLUTTER="$HOME/flutter/bin/flutter"
+fi
+if [ -z "$FLUTTER" ]; then
+  echo "[app] 未找到 Flutter，请设置 FLUTTER_BIN" >&2
+  exit 1
+fi
 
 export ANDROID_SDK_ROOT="$SDK"
 export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
@@ -43,11 +53,9 @@ if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]
 fi
 echo "[emulator] 已启动"
 
-if [ ! -f "$APK" ]; then
-  echo "[app] 未找到 APK: $APK" >&2
-  echo "先构建: cd apps/android && flutter build apk --debug --target-platform android-x64 --dart-define=API_BASE_URL=http://10.0.2.2:8080" >&2
-  exit 1
-fi
+echo "[app] 构建 x64 debug APK，API_BASE_URL=$API_BASE_URL"
+(cd "$REPO_ROOT/apps/android" && "$FLUTTER" build apk --debug --target-platform android-x64 \
+  --dart-define=API_BASE_URL="$API_BASE_URL")
 
 adb install -r "$APK"
 adb shell monkey -p com.xjicloud.mobile -c android.intent.category.LAUNCHER 1 >/dev/null
