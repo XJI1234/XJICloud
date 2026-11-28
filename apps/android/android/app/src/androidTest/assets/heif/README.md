@@ -11,4 +11,4 @@ Fixtures are synthetic/test assets, not private photographs. The byte-for-byte s
 | `no-gps.heic` | Probe `no-gps.heic`, copied unchanged | `4b2ce727f093944975f143ba2b39c4c64511b766d94552f8d51a755916e7f983` |
 | `sequence.heif` | Probe `sequence.heif`, copied unchanged | `a5abddf977aba0c950b5d512c173482f5df0d1d76c7cfe567114dcafc6ab9f1c` |
 
-`metadata.png`/`metadata.webp` exercise existing PNG/WebP GPS routing alongside the HEIF behavior.
+`metadata.png`/`metadata.webp` contain EXIF chunks, but API 35 `ExifInterface.getLatLong()` reads no GPS from either fixture. They are retained for Ticket 03 and are not treated as passing GPS coverage here.

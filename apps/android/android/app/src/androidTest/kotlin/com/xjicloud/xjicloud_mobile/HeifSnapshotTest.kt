@@ -14,14 +14,19 @@ class HeifSnapshotTest : Instrumentation() {
     override fun onStart() {
         val cases = listOf(
             "gps-heif" to { testGpsIsPreserved("gps-exif-identifier.heic", "image/heic") },
-            "gps-png" to { testGpsIsPreserved("metadata.png", "image/png") },
-            "gps-webp" to { testGpsIsPreserved("metadata.webp", "image/webp") },
+            // PNG/WebP GPS fixtures are Ticket 03; API 35 reads no GPS from the current files.
             "static" to ::testNoGpsStaticHeifProducesJpeg,
             "transparent" to ::testTransparentHeifProducesOpaqueJpeg,
             "invalid" to ::testSequenceAndTruncatedHeifFail,
         )
         val results = cases.map { (name, test) ->
-            try { test(); "$name: PASS" } catch (error: Throwable) { "$name: FAIL ${error.javaClass.simpleName}: ${error.message}" }
+            try {
+                test()
+                "$name: PASS"
+            } catch (error: Throwable) {
+                val trace = error.stackTraceToString().lineSequence().take(8).joinToString(" <- ")
+                "$name: FAIL ${error.javaClass.simpleName}: ${error.message} | $trace"
+            }
         }
         finish(if (results.any { it.contains(": FAIL") }) 0 else -1, Bundle().apply { putString("stream", results.joinToString("\n", prefix = "\n", postfix = "\n")) })
     }
@@ -43,15 +48,16 @@ class HeifSnapshotTest : Instrumentation() {
     }
 
     // Converts one fixture through the same snapshot boundary used by selection.
-    private fun convert(input: File, type: String): File {
+    private fun convert(input: File, suppliedType: String): File {
         val output = File.createTempFile("heif-test-", ".jpg", targetContext.cacheDir)
         try {
+            val type = ImageMetadata.contentType(input.name, suppliedType)
             input.inputStream().use { ImageSnapshotWriter.write(it, type, output, 20_000_000) { false } }
             return output
         } catch (error: Throwable) { output.delete(); throw error }
     }
 
-    // Verifies that synthetic source GPS survives conversion for all supported formats.
+    // Verifies that synthetic source GPS survives HEIF-to-JPEG conversion.
     private fun testGpsIsPreserved(name: String, type: String) {
         run {
             val source = fixture(name)
