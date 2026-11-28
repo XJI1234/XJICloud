@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 启动 WSL 下的 Android 模拟器，安装 x64 debug APK 并打开 App。
 # 不启动后端；真云测试前先运行 .tools/local-deployment/start.sh。
+# Flutter 构建统一经 run-android.sh 使用 JDK 21 和受限 Gradle 内存。
 # 用法: bash apps/android/scripts/start-emulator.sh
 set -euo pipefail
 
@@ -10,18 +11,12 @@ AVD="${AVD_NAME:-XJICloud_API35}"
 APK="${APK_PATH:-$REPO_ROOT/apps/android/build/app/outputs/flutter-apk/app-debug.apk}"
 LOG="${EMULATOR_LOG:-/tmp/xjicloud-emulator.log}"
 API_BASE_URL="${API_BASE_URL:-http://10.0.2.2:8080}"
-FLUTTER="${FLUTTER_BIN:-$(command -v flutter || true)}"
-
-if [ -z "$FLUTTER" ] && [ -x "$HOME/flutter/bin/flutter" ]; then
-  FLUTTER="$HOME/flutter/bin/flutter"
-fi
-if [ -z "$FLUTTER" ]; then
-  echo "[app] 未找到 Flutter，请设置 FLUTTER_BIN" >&2
-  exit 1
-fi
+ANDROID_RUNNER="$REPO_ROOT/apps/android/scripts/run-android.sh"
 
 export ANDROID_SDK_ROOT="$SDK"
 export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+
+bash "$ANDROID_RUNNER" check
 
 device_online() {
   adb devices | awk 'NR > 1 && $2 == "device" { found = 1 } END { exit !found }'
@@ -54,8 +49,8 @@ fi
 echo "[emulator] 已启动"
 
 echo "[app] 构建 x64 debug APK，API_BASE_URL=$API_BASE_URL"
-(cd "$REPO_ROOT/apps/android" && "$FLUTTER" build apk --debug --target-platform android-x64 \
-  --dart-define=API_BASE_URL="$API_BASE_URL")
+bash "$ANDROID_RUNNER" flutter build apk --debug --target-platform android-x64 \
+  --dart-define=API_BASE_URL="$API_BASE_URL"
 
 adb install -r "$APK"
 adb shell monkey -p com.xjicloud.mobile -c android.intent.category.LAUNCHER 1 >/dev/null

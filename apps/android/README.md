@@ -8,22 +8,22 @@
 
 ## 启动产品入口与 P0 探针
 
-本机使用 Flutter 3.47.7 / Dart 3.13.5 / JDK 21。进入本目录执行：
+当前 WSL2 Ubuntu 24.04 使用 Flutter 3.47.7 / Dart 3.13.5 / JDK 21。进入本目录执行：
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/fetch-native3dgs.ps1
-flutter pub get
-flutter analyze
-flutter test
-flutter build apk --debug --target-platform android-arm64 --dart-define=API_BASE_URL=https://cloud.xji.org.cn
-flutter run -d <device-id> --dart-define=API_BASE_URL=https://cloud.xji.org.cn
+```bash
+bash scripts/run-android.sh flutter pub get
+bash scripts/run-android.sh flutter analyze
+bash scripts/run-android.sh flutter test
+bash scripts/run-android.sh flutter build apk --debug --target-platform android-arm64 --dart-define=API_BASE_URL=https://cloud.xji.org.cn
+bash scripts/run-android.sh flutter run -d <device-id> --dart-define=API_BASE_URL=https://cloud.xji.org.cn
+bash scripts/run-android.sh gradle :app:testDebugUnitTest -Ptarget-platform=android-x64
 
 # 独立原生模型探针，不需要登录或网络配置
-flutter run -d <device-id> -t lib/main_probe.dart
-flutter build apk --debug --target-platform android-arm64 -t lib/main_probe.dart
+bash scripts/run-android.sh flutter run -d <device-id> -t lib/main_probe.dart
+bash scripts/run-android.sh flutter build apk --debug --target-platform android-arm64 -t lib/main_probe.dart
 ```
 
-以上命令块保留 Windows 开发机流程；当前 WSL2 Ubuntu 24.04 的实际构建链、版本与命令见 [WSL 工具链记录](docs/verification/toolchain-2026-11-11.md)。
+`run-android.sh` 固定 JDK 21、2 GiB Gradle heap 和 2 个 worker，用本机锁保证串行，并在退出时停止 daemon；不要沿用 backend 的 JDK 17 `.tools/env.sh`。Windows 开发机重建原生依赖仍使用 `scripts/fetch-native3dgs.ps1`。WSL 实际构建链与版本见 [WSL 工具链记录](docs/verification/toolchain-2026-11-11.md)。
 
 固定 SDK AAR、原文档与许可证已在 vendor 中；下载脚本可重建依赖并校验 ZIP、51 个 manifest 文件和 AAR。原生插件位于 `packages/native3dgs_flutter`，消费 AAR 的打包声明位于 Android app，避免在 Flutter library AAR 中重复嵌套本地 AAR。
 
