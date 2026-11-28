@@ -72,16 +72,13 @@ async function startUpload(blockPut = false, sourceName = 'photo.jpg') {
   const start = [...root.querySelectorAll('button')].find(button => button.textContent?.trim() === String(i18n.global.t('dataset.startUpload')))
   if (!start) throw new Error('Dataset upload button was not rendered')
   if (sourceName.endsWith('.png')) {
-    await vi.waitFor(() => expect(root.querySelector('[name="dataset-mode"]')).not.toBeNull())
+    await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).not.toBeNull())
     expect(start.disabled).toBe(true)
     expect(jobs.createDataset).not.toHaveBeenCalled()
-    root.querySelectorAll<HTMLInputElement>('[name="dataset-mode"]')[1]!.dispatchEvent(new Event('change', { bubbles: true }))
-    await nextTick()
-    root.querySelectorAll<HTMLInputElement>('[name="dataset-non-jpeg"]')[1]!.dispatchEvent(new Event('change', { bubbles: true }))
-    await nextTick()
-    const process = [...root.querySelectorAll('button')].find(button => button.textContent?.trim() === i18n.global.t('dataset.processFolder'))!
-    expect(process.disabled).toBe(false)
-    process.click()
+    const accept = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find(button => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
+    expect(accept.disabled).toBe(false)
+    accept.click()
     await vi.waitFor(() => expect(convertToJpeg).toHaveBeenCalledWith(image))
     expect(jobs.createDataset).not.toHaveBeenCalled()
   }

@@ -1,21 +1,36 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue'
+import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppButton from '@/presentation/components/AppButton.vue'
 import AppSheet from '@/presentation/components/AppSheet.vue'
 
 const props = withDefaults(defineProps<{
   visible: boolean
-  counts: { upload: number; unchanged: number; convert: number; ignored: number; excluded: number }
+  counts: { upload: number; unchanged: number; convert: number; ignored: number; excluded: number; notConverted?: number }
+  classification?: { jpeg: number; nonJpeg: number; nonImage: number }
+  includeSubfolders?: boolean
+  convertNonJpeg?: boolean
+  showSubfolderRule?: boolean
+  showConversionRule?: boolean
+  showNonImageRule?: boolean
   state?: 'ready' | 'processing' | 'progress' | 'error'
   progress?: { current: number; total: number }
   error?: string
   disabled?: boolean
-}>(), { state: 'ready', progress: () => ({ current: 0, total: 0 }), error: '', disabled: false })
+}>(), {
+  classification: () => ({ jpeg: 0, nonJpeg: 0, nonImage: 0 }),
+  includeSubfolders: true,
+  convertNonJpeg: true,
+  showSubfolderRule: true,
+  showConversionRule: true,
+  showNonImageRule: true,
+  state: 'ready',
+  progress: () => ({ current: 0, total: 0 }),
+  error: '',
+  disabled: false,
+})
 const emit = defineEmits<{ accept: []; manual: []; retry: []; 'update:includeSubfolders': [value: boolean]; 'update:convertNonJpeg': [value: boolean] }>()
 const { t } = useI18n()
-const includeSubfolders = ref(true)
-const convertNonJpeg = ref(true)
 const titleId = `dataset-recommendation-title-${useId()}`
 const hasProgress = computed(() => props.state === 'progress' && props.progress.total > 0)
 const percent = computed(() => hasProgress.value
@@ -25,12 +40,10 @@ const canAccept = computed(() => !props.disabled && props.state === 'ready' && p
 const canManual = computed(() => !props.disabled && (props.state === 'ready' || props.state === 'error'))
 // Keep preview values static and let the owning flow decide when to update them.
 function updateSubfolders(event: Event) {
-  includeSubfolders.value = (event.target as HTMLInputElement).checked
-  emit('update:includeSubfolders', includeSubfolders.value)
+  emit('update:includeSubfolders', (event.target as HTMLInputElement).checked)
 }
 function updateConversion(event: Event) {
-  convertNonJpeg.value = (event.target as HTMLInputElement).checked
-  emit('update:convertNonJpeg', convertNonJpeg.value)
+  emit('update:convertNonJpeg', (event.target as HTMLInputElement).checked)
 }
 // Leave the plan only when processing is not active.
 function requestManual() {
@@ -44,18 +57,28 @@ function acceptPlan() {
 
 <template>
   <AppSheet :visible="visible" :labelled-by="titleId" :title="t('dataset.recommendationTitle')" @close="requestManual">
-    <template #header><div><p class="recommendation-eyebrow">{{ t('dataset.recommendationEyebrow') }}</p><h2 :id="titleId" class="app-sheet__title">{{ t('dataset.recommendationTitle') }}</h2></div></template>
+    <template #header>
+      <div class="recommendation-header">
+        <div><p class="recommendation-eyebrow">{{ t('dataset.recommendationEyebrow') }}</p><h2 :id="titleId" class="app-sheet__title">{{ t('dataset.recommendationTitle') }}</h2></div>
+        <AppButton compact :disabled="!canManual" :aria-label="t('common.close')" @click="requestManual">×</AppButton>
+      </div>
+    </template>
     <div class="recommendation-content" :aria-busy="state === 'processing' || state === 'progress'">
       <p class="recommendation-intro">{{ t('dataset.recommendationIntro') }}</p>
-      <fieldset class="recommendation-rules" :disabled="disabled || state !== 'ready'">
+      <div class="recommendation-classification">
+        <span>{{ t('dataset.jpgClassification', { count: classification.jpeg }) }}</span>
+        <span>{{ t('dataset.nonJpgClassification', { count: classification.nonJpeg }) }}</span>
+        <span>{{ t('dataset.nonImageClassification', { count: classification.nonImage }) }}</span>
+      </div>
+      <fieldset v-if="showSubfolderRule || showConversionRule || showNonImageRule" class="recommendation-rules" :disabled="disabled || state !== 'ready'">
         <legend>{{ t('dataset.recommendationRules') }}</legend>
-        <label class="recommendation-rule"><input type="checkbox" :checked="includeSubfolders" @change="updateSubfolders"> <span>{{ t('dataset.includeSubfolders') }}</span></label>
-        <label class="recommendation-rule"><input type="checkbox" :checked="convertNonJpeg" @change="updateConversion"> <span>{{ t('dataset.convertNonJpeg') }}</span></label>
-        <p class="recommendation-note">{{ t('dataset.recommendationIgnore') }}</p>
+        <label v-if="showSubfolderRule" class="recommendation-rule"><input type="checkbox" :checked="includeSubfolders" @change="updateSubfolders"> <span>{{ t('dataset.includeSubfolders') }}</span></label>
+        <label v-if="showConversionRule" class="recommendation-rule"><input type="checkbox" :checked="convertNonJpeg" @change="updateConversion"> <span>{{ t('dataset.convertNonJpeg') }}</span></label>
+        <p v-if="showNonImageRule" class="recommendation-note">{{ t('dataset.recommendationIgnore') }}</p>
       </fieldset>
       <section class="recommendation-preview" :aria-label="t('dataset.recommendationPreview')">
         <h3>{{ t('dataset.recommendationPreview') }}</h3>
-        <dl><div><dt>{{ t('dataset.recommendationUpload') }}</dt><dd>{{ counts.upload }}</dd></div><div><dt>{{ t('dataset.recommendationUnchanged') }}</dt><dd>{{ counts.unchanged }}</dd></div><div><dt>{{ t('dataset.recommendationConvert') }}</dt><dd>{{ counts.convert }}</dd></div><div><dt>{{ t('dataset.recommendationIgnored') }}</dt><dd>{{ counts.ignored }}</dd></div><div><dt>{{ t('dataset.recommendationExcluded') }}</dt><dd>{{ counts.excluded }}</dd></div></dl>
+        <dl><div><dt>{{ t('dataset.recommendationUpload') }}</dt><dd>{{ counts.upload }}</dd></div><div><dt>{{ t('dataset.recommendationUnchanged') }}</dt><dd>{{ counts.unchanged }}</dd></div><div><dt>{{ t('dataset.recommendationConvert') }}</dt><dd>{{ counts.convert }}</dd></div><div><dt>{{ t('dataset.recommendationIgnored') }}</dt><dd>{{ counts.ignored }}</dd></div><div><dt>{{ t('dataset.recommendationExcluded') }}</dt><dd>{{ counts.excluded }}</dd></div><div v-if="(counts.notConverted ?? 0) > 0"><dt>{{ t('dataset.recommendationNotConverted') }}</dt><dd>{{ counts.notConverted }}</dd></div></dl>
       </section>
       <div v-if="state === 'processing' || state === 'progress'" class="recommendation-state" role="status" aria-live="polite">
         <template v-if="hasProgress"><span>{{ t('dataset.recommendationProgress', progress) }}</span><div class="recommendation-progress" role="progressbar" :aria-label="t('dataset.recommendationProgress', progress)" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: `${percent}%` }" /></div><span>{{ percent }}%</span></template>
@@ -69,8 +92,10 @@ function acceptPlan() {
 
 <style scoped>
 .recommendation-content { display:grid; gap:18px; min-width:0; }
+.recommendation-header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
 .recommendation-eyebrow { margin:0 0 4px; color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.04em; }
 .recommendation-intro { margin:0; color:var(--ink-muted); }
+.recommendation-classification { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--ink-muted); font-size:13px; }
 .recommendation-rules { display:grid; gap:10px; margin:0; padding:14px; border:1px solid var(--line); border-radius:12px; }
 .recommendation-rules legend,.recommendation-preview h3 { padding:0 4px; font-size:14px; font-weight:700; }
 .recommendation-rule { display:flex; align-items:center; gap:10px; min-height:40px; cursor:pointer; }
