@@ -5,7 +5,7 @@
 ## 结论
 
 - API35 x86_64 设备仪器测试通过：HEIF GPS、无 GPS 静态图、透明图、序列/截断拒绝共 4 项。
-- Kotlin 单测 9 项、Flutter 测试 281 项、`flutter analyze`、x64 debug APK/测试 APK 构建和 arm64 debug APK 构建通过。
+- Kotlin 单测 10 项、Flutter 测试 281 项、`flutter analyze`、x64 debug APK/测试 APK 构建和 arm64 debug APK 构建通过。
 - 真实 Android Upload 到 Dataset `READY` 及最终 OSS 对象读取本轮未执行；用户明确决定本轮不测 E2E。
 - PNG/WebP 的 GPS 保留仍属 Ticket 03。当前 API35 `ExifInterface.getLatLong()` 读不到两个现成 fixture 的 GPS，未将该项算作 HEIF 通过证据。
 - 未新增运行时依赖，未启动 ECI/GPU，未创建 TrainingJob。
@@ -53,7 +53,7 @@ flutter test
 gradle -p apps/android/android :app:testDebugUnitTest \
   -Ptarget-platform=android-x64 --no-daemon --max-workers=2 \
   -Dorg.gradle.jvmargs='-Xmx2g -XX:MaxMetaspaceSize=1g'
-→ BUILD SUCCESSFUL, 9 tests, 0 failures
+→ BUILD SUCCESSFUL, 10 tests, 0 failures
 
 flutter build apk --debug --target-platform android-x64
 gradle ... :app:assembleDebug :app:assembleDebugAndroidTest
