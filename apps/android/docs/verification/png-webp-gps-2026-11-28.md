@@ -9,8 +9,8 @@
 - 透明 PNG/WebP 继续被拒绝；透明 HEIF 仍转为不透明白底 JPEG。
 - 设备测试发现并修复了基线回归：Ticket 02 引入的 `flatten()` 同时作用于 PNG/WebP，会错误接受透明 PNG/WebP。修复仅让 HEIF 走 flatten，PNG/WebP 恢复逐像素不透明校验。
 - GPS 生产路径未改动，现有 PNG/WebP 白名单读取、写回和逐字段校验直接通过。
-- 本记录不声称真实 Upload 或最终 OSS 对象通过：按用户要求本轮未做 Android Upload、Dataset `READY`、最终 OSS JPEG 下载/解析和对象清理 E2E。
-- 未新增运行时依赖，未启动 Docker/backend/ECI/GPU，未创建 TrainingJob。
+- 同日后续真实 Android SAF → API/OSS → Dataset `READY` E2E 已通过，PNG/WebP 最终对象 GPS、透明输入拒绝和清理结果见 [真实 Upload E2E](heif-real-e2e-2026-11-28.md)。
+- 原始 snapshot 轮次未启动 Docker/backend/ECI/GPU；后续 E2E 启动了本地 Docker/backend，未启动 ECI/GPU，未创建 TrainingJob。
 
 ## API35 可读 fixture 格式
 
@@ -80,7 +80,7 @@ flutter build apk --debug --target-platform android-arm64
 - x64 debug APK SHA-256：`a5dae6453de2a34f7d18563e053013a1515bedca7538029f8e672353b8847dee`；ABI 仅 `x86_64`。
 - x64 test APK SHA-256：`e55ded1f05e2dbfc235f686ce227f54e1ce4b1b2a9bbc6d27a5ef41a5077389f`。
 - arm64 debug APK SHA-256：`0736aa934eba69325c4f7778a46f01c5a73ac276b06128a3715f90440716c6e4`；ABI 仅 `arm64-v8a`。
-- Flutter 全量套件包含归档、manifest、checkpoint 和任务流程回归；本轮未另做真实 Upload E2E。
+- Flutter 全量套件包含归档、manifest、checkpoint 和任务流程回归；真实 Upload E2E 由同日后续设备验收单独执行。
 
 ## 被测提交
 
@@ -89,7 +89,7 @@ flutter build apk --debug --target-platform android-arm64
 
 ## 未覆盖
 
-- 真实 SAF 选择、Android Upload、Dataset `READY`、最终 OSS 对象 GPS/Orientation/尺寸/SHA 核对和云端清理未执行。
+- 本记录的 snapshot 轮次不重复展开真实 SAF/Upload；后续设备 E2E 见 [真实 Upload E2E](heif-real-e2e-2026-11-28.md)。
 - 未测试其他 API 版本、OEM 设备或缺少平台 HEIF 解码器的设备。
 - 不承诺 HDR、10-bit、广色域、复杂多帧/附属内容或非 GPS EXIF 保真；HEIF 透明只承诺不保留 alpha。
-- 未启动 Docker/backend/ECI/GPU，未创建 TrainingJob。
+- 后续 E2E 未启动 ECI/GPU，未创建 TrainingJob。
