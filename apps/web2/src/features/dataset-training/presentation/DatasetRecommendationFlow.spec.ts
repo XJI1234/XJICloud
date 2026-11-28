@@ -524,8 +524,13 @@ describe('dataset recommendation flow', () => {
     }
   })
 
-  it('disables upload when every conversion fails and no successful image remains', async () => {
-    const convertToJpeg = vi.fn(async () => err<File>(new DomainError('DATASET_CONVERSION_FAILED')))
+  it('keeps the dialog open after every conversion fails, then closes on a successful retry', async () => {
+    let conversionCount = 0
+    const convertToJpeg = vi.fn(async (file: File) => {
+      conversionCount += 1
+      if (conversionCount <= 2) return err<File>(new DomainError('DATASET_CONVERSION_FAILED'))
+      return ok(new File(['converted'], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }))
+    })
     const view = await mountPanel([
       folderFile('set/one.png', 'image/png'),
       folderFile('set/two.webp', 'image/webp'),
@@ -536,11 +541,26 @@ describe('dataset recommendation flow', () => {
         .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
       accept.click()
 
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent)
+        .toContain(i18n.global.t('dataset.recommendationError')))
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      const retry = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.recommendationRetry'))!
+      const manual = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationManual')))!
+      expect(retry.disabled).toBe(false)
+      expect(manual.disabled).toBe(false)
+      expect(view.root.querySelector('.dataset-archive-summary')).toBeNull()
+      expect(view.jobs.createDataset).not.toHaveBeenCalled()
+      expect(view.put).not.toHaveBeenCalled()
+
+      retry.click()
       await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('转换成功 2 张')
       const upload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 0 }))!
-      expect(upload.disabled).toBe(true)
-      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('可上传 0 张图片')
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 2 }))!
+      await vi.waitFor(() => expect(upload.disabled).toBe(false))
+      expect(convertToJpeg).toHaveBeenCalledTimes(4)
       expect(view.jobs.createDataset).not.toHaveBeenCalled()
       expect(view.put).not.toHaveBeenCalled()
     } finally {
