@@ -16,7 +16,7 @@ export type FolderSummary = {
 export type ProcessingRules = {
   directories: 'root-only' | 'recursive' | null
   nonImages: 'manual' | 'ignore' | null
-  nonJpeg: 'manual' | 'convert' | null
+  nonJpeg: 'manual' | 'convert' | 'exclude' | null
 }
 
 export type PreparedImage = {
@@ -27,7 +27,7 @@ export type PreparedImage = {
 
 export type SkippedFile = {
   source: DatasetSource
-  reason: 'directory-excluded' | 'non-image-ignored' | 'conversion-failed'
+  reason: 'directory-excluded' | 'non-image-ignored' | 'not-converted' | 'conversion-failed'
   error: DomainError | null
 }
 

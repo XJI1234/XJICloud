@@ -77,8 +77,15 @@ export async function prepareDatasetUseCase(
   for (const source of appliedRules.nonImageSources) {
     skippedBySource.set(source, { source, reason: 'non-image-ignored', error: null })
   }
+  if (rules.nonJpeg === 'exclude') {
+    for (const source of appliedRules.nonJpegSources) {
+      skippedBySource.set(source, { source, reason: 'not-converted', error: null })
+    }
+  }
 
-  const conversionSources = [...appliedRules.nonJpegSources].sort((left, right) => comparePaths(left.relativePath, right.relativePath))
+  const conversionSources = rules.nonJpeg === 'convert'
+    ? [...appliedRules.nonJpegSources].sort((left, right) => comparePaths(left.relativePath, right.relativePath))
+    : []
   for (const source of conversionSources) {
     let error: DomainError | null = null
     let output: File | null = null
