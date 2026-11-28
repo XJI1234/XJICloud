@@ -6,6 +6,9 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xjicloud_mobile/features/dataset_training/infrastructure/oss_upload_adapter.dart';
+import 'package:xjicloud_mobile/features/dataset_training/application/prepare_dataset.dart';
+import 'package:xjicloud_mobile/features/dataset_training/domain/dataset_manifest.dart';
+import 'package:xjicloud_mobile/features/dataset_training/domain/selected_image.dart';
 import 'package:xjicloud_mobile/features/dataset_training/infrastructure/local_upload_checkpoint.dart';
 import 'package:xjicloud_mobile/features/dataset_training/domain/upload_checkpoint_port.dart';
 import 'package:xjicloud_mobile/shared/domain/result.dart';
@@ -90,6 +93,49 @@ void main() {
     );
     expect(transport.count, 3);
   });
+  test(
+    'converted HEIF archive identity survives checkpoint roundtrip',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'xji-heif-checkpoint-',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      final converted = SelectedImage(
+        sourceId: 'heif-source',
+        name: 'photo.heif',
+        relativeName: 'photo.heif',
+        contentType: 'image/jpeg',
+        snapshotExtension: 'jpg',
+        sizeBytes: 42,
+        fingerprint: 'converted-sha256',
+      );
+      final archive = prepareDataset([converted]);
+      expect(archive, isA<Success<DatasetManifest>>());
+      final manifest = (archive as Success<DatasetManifest>).value;
+      final store = LocalUploadCheckpoint(() => Future.value(root.path));
+      expect(
+        await store.write(
+          DatasetCheckpoint(
+            userId: 'u',
+            projectId: 'p',
+            name: 'scan',
+            manifest: manifest,
+          ),
+        ),
+        isA<Success<void>>(),
+      );
+      final loaded = (await LocalUploadCheckpoint(
+        () => Future.value(root.path),
+      ).read('u') as Success<DatasetCheckpoint?>).value!;
+      expect(loaded.manifest.files.single.archivedName, '0001.jpg');
+      expect(loaded.manifest.files.single.contentType, 'image/jpeg');
+      expect(loaded.manifest.files.single.source.name, 'photo.heif');
+      expect(
+        loaded.manifest.files.single.source.fingerprint,
+        'converted-sha256',
+      );
+    },
+  );
   test('checkpoint roundtrips private identities and confirmed objects; no signed URLs', () async {
     final root = await Directory.systemTemp.createTemp('xji-dataset-journal-');
     addTearDown(() => root.delete(recursive: true));

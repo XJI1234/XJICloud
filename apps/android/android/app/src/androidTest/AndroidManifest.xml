@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="com.xjicloud.xjicloud_mobile.HeifSnapshotTest"
+        android:targetPackage="com.xjicloud.mobile" />
+</manifest>
