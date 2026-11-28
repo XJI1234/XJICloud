@@ -62,7 +62,8 @@ describe('upload and list page owners', () => {
     Object.defineProperty(image, 'webkitRelativePath', { value: 'folder/a.jpg' })
     Object.defineProperty(input, 'files', { value: [image] })
     input.dispatchEvent(new Event('change')); await flush()
-    const start = [...host!.querySelectorAll('button')].find(button => button.textContent?.trim() === i18n.global.t('dataset.startUpload'))!
+    const start = [...host!.querySelectorAll('button')]
+      .find(button => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 1 }))!
     await vi.waitFor(() => expect(start.disabled).toBe(false))
     start.click(); await flush()
     app!.unmount(); app = undefined

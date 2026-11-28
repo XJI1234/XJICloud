@@ -4,7 +4,7 @@ import i18n from '@/app/i18n'
 import type { Web2Container } from '@/app/container.types'
 import { createJobWatchHub } from '@/features/dataset-training/application/job-watch-hub'
 import type { TrainingJobRepository } from '@/features/dataset-training/domain/repositories/training-job.repository'
-import { ok } from '@/shared/result'
+import { ok, type Result } from '@/shared/result'
 import { CONTAINER_KEY } from '@/shared/di'
 import DatasetUploadPanel from './DatasetUploadPanel.vue'
 
@@ -16,8 +16,18 @@ function folderFile(path: string, type = '') {
   return file
 }
 
+// Resolve conversion results explicitly so the dialog progress is observable.
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 // Mount the real panel with fake external ports and select a folder.
-async function mountPanel(files: File[]) {
+async function mountPanel(
+  files: File[],
+  options: { convertToJpeg?: (file: File) => Promise<Result<File>> } = {},
+) {
   const jobs = {
     createDataset: vi.fn(),
     completeUpload: vi.fn(),
@@ -25,7 +35,8 @@ async function mountPanel(files: File[]) {
     getById: vi.fn(),
   } as unknown as TrainingJobRepository
   const put = vi.fn()
-  const convertToJpeg = vi.fn(async () => ok(new File(['jpeg'], 'converted.jpg', { type: 'image/jpeg' })))
+  const convertToJpeg = vi.fn(options.convertToJpeg ?? (async () =>
+    ok(new File(['jpeg'], 'converted.jpg', { type: 'image/jpeg' }))))
   const jobWatch = createJobWatchHub({ jobs, events: { subscribe: vi.fn(() => () => undefined) } })
   const container = {
     jobs,
@@ -181,9 +192,11 @@ describe('dataset recommendation flow', () => {
 
       await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
       const startUpload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.startUpload'))!
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 1 }))!
       await vi.waitFor(() => expect(startUpload.disabled).toBe(false))
       expect(view.convertToJpeg).not.toHaveBeenCalled()
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent)
+        .toContain('未转换，不上传 1 张图片')
       const photoRow = [...view.root.querySelectorAll('.dataset-detail-row')]
         .find((row) => row.textContent?.includes('photo.png'))!
       expect(photoRow.textContent).toContain(i18n.global.t('dataset.recommendationNotConverted'))
@@ -257,23 +270,79 @@ describe('dataset recommendation flow', () => {
     }
   })
 
-  it('processes the recommended plan and enables the existing upload confirmation', async () => {
+  it('keeps the dialog open with determinate progress, then shows the successful upload result', async () => {
+    const firstConversion = deferred<Result<File>>()
+    const secondConversion = deferred<Result<File>>()
+    const convertToJpeg = vi.fn()
+      .mockImplementationOnce(() => firstConversion.promise)
+      .mockImplementationOnce(() => secondConversion.promise)
     const view = await mountPanel([
       folderFile('set/root.jpg', 'image/jpeg'),
-      folderFile('set/photo.png', 'image/png'),
+      folderFile('set/first.png', 'image/png'),
+      folderFile('set/second.webp', 'image/webp'),
+      folderFile('set/nested/third.png', 'image/png'),
+    ], { convertToJpeg })
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).not.toBeNull())
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      const subfolders = [...dialog.querySelectorAll<HTMLInputElement>('.recommendation-rule input')]
+        .find((input) => input.closest('label')?.textContent?.includes(i18n.global.t('dataset.includeSubfolders')))!
+      subfolders.checked = false
+      subfolders.dispatchEvent(new Event('change', { bubbles: true }))
+      await nextTick()
+      const accept = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
+      accept.click()
+
+      await vi.waitFor(() => expect(dialog.textContent).toContain(i18n.global.t('dataset.recommendationProgress', { current: 0, total: 2 })))
+      expect(dialog.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0')
+      expect(dialog.querySelector('fieldset')?.disabled).toBe(true)
+      expect([...dialog.querySelectorAll<HTMLButtonElement>('button')].every((button) => button.disabled)).toBe(true)
+      document.querySelector<HTMLElement>('.app-sheet-backdrop')!.click()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(document.querySelector('.recommendation-content')).not.toBeNull()
+
+      firstConversion.resolve(ok(new File(['first'], 'first.jpg', { type: 'image/jpeg' })))
+      await vi.waitFor(() => expect(dialog.textContent).toContain(i18n.global.t('dataset.recommendationProgress', { current: 1, total: 2 })))
+      expect(dialog.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50')
+
+      secondConversion.resolve(ok(new File(['second'], 'second.jpg', { type: 'image/jpeg' })))
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('保留原文件 1 张，转换成功 2 张')
+      expect(view.root.querySelectorAll('.dataset-detail-row')).toHaveLength(4)
+      const upload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 3 }))!
+      await vi.waitFor(() => expect(upload.disabled).toBe(false))
+      expect(convertToJpeg).toHaveBeenCalledTimes(2)
+      expect(view.jobs.createDataset).not.toHaveBeenCalled()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('shows only the processing state when the selected plan needs no conversion', async () => {
+    const view = await mountPanel([
+      folderFile('set/root.jpg', 'image/jpeg'),
+      folderFile('set/nested/child.jpg', 'image/jpeg'),
     ])
     try {
       await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).not.toBeNull())
       const accept = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
         .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
       accept.click()
+      await nextTick()
 
-      await vi.waitFor(() => expect(view.convertToJpeg).toHaveBeenCalledOnce())
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      expect(dialog.textContent).toContain(i18n.global.t('common.processing'))
+      expect(dialog.querySelector('[role="progressbar"]')).toBeNull()
+
       await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
-      const startUpload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.startUpload'))!
-      await vi.waitFor(() => expect(startUpload.disabled).toBe(false))
-      expect(view.jobs.createDataset).not.toHaveBeenCalled()
+      expect(view.convertToJpeg).not.toHaveBeenCalled()
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('保留原文件 2 张，转换成功 0 张')
+      expect(view.root.querySelectorAll('.dataset-detail-row')).toHaveLength(2)
+      const upload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 2 }))!
+      await vi.waitFor(() => expect(upload.disabled).toBe(false))
     } finally {
       await view.cleanup()
     }
@@ -313,7 +382,7 @@ describe('dataset recommendation flow', () => {
       await vi.waitFor(() => expect(view.root.querySelector('.dataset-archive-summary')).not.toBeNull())
       expect(document.querySelector('.recommendation-content')).toBeNull()
       const startUpload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.startUpload'))!
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 1 }))!
       expect(startUpload.disabled).toBe(false)
       expect(view.convertToJpeg).not.toHaveBeenCalled()
       expect(view.jobs.createDataset).not.toHaveBeenCalled()

@@ -37,6 +37,11 @@ export type PreparedDataset = {
   skipped: readonly SkippedFile[]
 }
 
+export type DatasetPreparationProgress = {
+  current: number
+  total: number
+}
+
 export type ProcessingRuleCategory = keyof ProcessingRules
 
 export type FolderRuleApplication = {
