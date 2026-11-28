@@ -10,7 +10,7 @@ import java.security.MessageDigest
 
 /** Writes JPEG copies or metadata-preserving JPEG conversions to a bounded snapshot. */
 internal object ImageSnapshotWriter {
-    private val gpsTags = listOf(
+    internal val gpsTags = listOf(
         ExifInterface.TAG_GPS_VERSION_ID, ExifInterface.TAG_GPS_LATITUDE_REF,
         ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
         ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
@@ -22,7 +22,8 @@ internal object ImageSnapshotWriter {
         ExifInterface.TAG_GPS_IMG_DIRECTION_REF, ExifInterface.TAG_GPS_IMG_DIRECTION,
         ExifInterface.TAG_GPS_MAP_DATUM, ExifInterface.TAG_GPS_DEST_LATITUDE_REF,
         ExifInterface.TAG_GPS_DEST_LATITUDE, ExifInterface.TAG_GPS_DEST_LONGITUDE_REF,
-        ExifInterface.TAG_GPS_DEST_LONGITUDE, ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_DEST_LONGITUDE, ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_GPS_AREA_INFORMATION, ExifInterface.TAG_GPS_DATESTAMP,
         ExifInterface.TAG_GPS_DIFFERENTIAL,
     )
 
