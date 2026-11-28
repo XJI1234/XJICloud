@@ -171,7 +171,7 @@ describe('dataset archive', () => {
       archiveError: null,
       imageCount: 2,
       actions: { kept: 1, converted: 1 },
-      skipped: { directoryExcluded: 1, nonImageIgnored: 1, conversionFailed: 1 },
+      skipped: { directoryExcluded: 1, nonImageIgnored: 1, notConverted: 0, conversionFailed: 1 },
       imageBytes: 8,
       totalBytes: 8 + new TextEncoder().encode(JSON.stringify(manifest, null, 2)).byteLength,
       entries: [
@@ -204,7 +204,7 @@ describe('dataset archive', () => {
       archiveError: 'DATASET_NO_IMAGES',
       imageCount: 0,
       actions: { kept: 0, converted: 0 },
-      skipped: { directoryExcluded: 0, nonImageIgnored: 0, conversionFailed: 1 },
+      skipped: { directoryExcluded: 0, nonImageIgnored: 0, notConverted: 0, conversionFailed: 1 },
       imageBytes: 0,
       totalBytes: null,
       entries: [
@@ -221,7 +221,7 @@ describe('dataset archive', () => {
     expect(projection.archiveError).toBe('DATASET_TOO_MANY_IMAGES')
     expect(projection.imageCount).toBe(10000)
     expect(projection.actions).toEqual({ kept: 10000, converted: 0 })
-    expect(projection.skipped).toEqual({ directoryExcluded: 0, nonImageIgnored: 0, conversionFailed: 0 })
+    expect(projection.skipped).toEqual({ directoryExcluded: 0, nonImageIgnored: 0, notConverted: 0, conversionFailed: 0 })
     expect(projection.imageBytes).toBe(20000)
     expect(projection.totalBytes).toBeNull()
     expect(projection.entries).toHaveLength(10000)

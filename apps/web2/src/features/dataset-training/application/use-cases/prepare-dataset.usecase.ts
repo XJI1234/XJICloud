@@ -1,6 +1,6 @@
 import { DomainError } from '@/shared/domain-error'
 import { err, ok, type Result } from '@/shared/result'
-import type { DatasetSource, FolderSummary, PreparedDataset, PreparedImage, ProcessingRules, SkippedFile } from '../../domain/entities/dataset-preprocessing.entity'
+import type { DatasetPreparationProgress, DatasetSource, FolderSummary, PreparedDataset, PreparedImage, ProcessingRules, SkippedFile } from '../../domain/entities/dataset-preprocessing.entity'
 import type { ImageConversionPort } from '../../domain/repositories/image-conversion.port'
 import { applyFolderRules } from '../../domain/services/dataset-preprocessing.service'
 import { checkImageFile, checkJpegFile } from '../../domain/services/dataset-file-check.service'
@@ -54,7 +54,11 @@ export async function inspectDatasetFolderUseCase(files: readonly File[]): Promi
 
 export async function prepareDatasetUseCase(
   deps: { conversion: ImageConversionPort },
-  input: { summary: FolderSummary; rules: ProcessingRules },
+  input: {
+    summary: FolderSummary
+    rules: ProcessingRules
+    onProgress?: (progress: DatasetPreparationProgress) => void
+  },
 ): Promise<Result<PreparedDataset>> {
   const { summary, rules } = input
   const appliedRules = applyFolderRules(summary, rules)
@@ -86,34 +90,43 @@ export async function prepareDatasetUseCase(
   const conversionSources = rules.nonJpeg === 'convert'
     ? [...appliedRules.nonJpegSources].sort((left, right) => comparePaths(left.relativePath, right.relativePath))
     : []
+  let completedConversions = 0
+  if (conversionSources.length > 0) {
+    input.onProgress?.({ current: completedConversions, total: conversionSources.length })
+  }
   for (const source of conversionSources) {
-    let error: DomainError | null = null
-    let output: File | null = null
     try {
-      ;[error, output] = await deps.conversion.convertToJpeg(source.file)
-    } catch (cause) {
-      error = conversionFailure(cause)
-    }
+      let error: DomainError | null = null
+      let output: File | null = null
+      try {
+        ;[error, output] = await deps.conversion.convertToJpeg(source.file)
+      } catch (cause) {
+        error = conversionFailure(cause)
+      }
 
-    if (error || !output) {
-      skippedBySource.set(source, {
-        source,
-        reason: 'conversion-failed',
-        error: error ?? new DomainError('DATASET_CONVERSION_FAILED'),
-      })
-      continue
-    }
+      if (error || !output) {
+        skippedBySource.set(source, {
+          source,
+          reason: 'conversion-failed',
+          error: error ?? new DomainError('DATASET_CONVERSION_FAILED'),
+        })
+        continue
+      }
 
-    if (!await checkJpegFile(output)) {
-      skippedBySource.set(source, {
-        source,
-        reason: 'conversion-failed',
-        error: new DomainError('DATASET_CONVERSION_OUTPUT_NOT_JPEG'),
-      })
-      continue
-    }
+      if (!await checkJpegFile(output)) {
+        skippedBySource.set(source, {
+          source,
+          reason: 'conversion-failed',
+          error: new DomainError('DATASET_CONVERSION_OUTPUT_NOT_JPEG'),
+        })
+        continue
+      }
 
-    preparedBySource.set(source, { source, file: output, action: 'converted' })
+      preparedBySource.set(source, { source, file: output, action: 'converted' })
+    } finally {
+      completedConversions += 1
+      input.onProgress?.({ current: completedConversions, total: conversionSources.length })
+    }
   }
 
   const images: PreparedImage[] = []
