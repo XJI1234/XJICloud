@@ -15,6 +15,7 @@
 - Integration base：`4d805873c3e50d267ca99abc3a3ed8ddc1ef2024`
 - Ticket implementation：`f9256ce034396c696f65dca276efb15d22732770`
 - 仪器测试修复：`4b750edfa20850fb9a9c997f3c1d25d053370783`
+- GPS 白名单补齐：`6ec54bd`
 
 ## API35 仪器测试
 
@@ -73,6 +74,6 @@ flutter build apk --debug --target-platform android-arm64
 
 ## 独立 Code Review
 
-GPT Sol high 审查范围 `4d80587..codex/heif-ticket-02-fix`，未发现 High/Critical 问题。
+GPT Sol high 审查范围 `4d80587..codex/heif-ticket-02-fix`，未发现 High/Critical 问题；发现 Medium：GPS 白名单未包含 `GPSProcessingMethod` 和 `GPSAreaInformation`。用户确认后已补齐，commit `6ec54bd`。
 
-已知 Medium：GPS 白名单未包含 `GPSProcessingMethod` 和 `GPSAreaInformation`。本轮按仓库“只修复 High/Critical”的范围约定不扩展处理；含这两个字段的 HEIF 不应声称完整保留全部标准 GPS 标签。
+精确白名单单测通过，现有读取、写回和逐字段校验循环会自动覆盖这两个标签。现有追踪 fixture 不含这两个字段，因此本条不为它们声称设备级逐字段回环证据。
