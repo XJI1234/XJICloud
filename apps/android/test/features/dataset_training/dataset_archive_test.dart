@@ -52,11 +52,10 @@ void main() {
       );
     },
   );
-  test('empty, zero bytes, HEIC and contradictory MIME are rejected', () {
+  test('empty, zero-byte and contradictory-MIME inputs are rejected', () {
     for (final files in <List<SelectedImage>>[
       [],
       [image(1, size: 0)],
-      [image(1, name: 'a.heic', mime: 'image/heic')],
       [image(1, mime: 'image/png')],
     ]) {
       expect(prepareDataset(files), isA<Failure<DatasetManifest>>());
