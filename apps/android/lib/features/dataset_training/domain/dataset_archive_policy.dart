@@ -12,24 +12,34 @@ Result<DatasetManifest> archiveImages(List<SelectedImage> images) {
     'jpeg': {'image/jpeg', 'image/jpg'},
     'png': {'image/png', 'image/jpeg', 'image/jpg'},
     'webp': {'image/webp', 'image/jpeg', 'image/jpg'},
+    'heic': {'image/heic', 'image/heif', 'image/jpeg', 'image/jpg'},
+    'heif': {'image/heic', 'image/heif', 'image/jpeg', 'image/jpg'},
+    'hif': {'image/heic', 'image/heif', 'image/jpeg', 'image/jpg'},
   };
   const sourceMime = {
     'jpg': 'image/jpeg',
     'jpeg': 'image/jpeg',
     'png': 'image/png',
     'webp': 'image/webp',
+    'heic': 'image/heic',
+    'heif': 'image/heif',
+    'hif': 'image/heif',
   };
   const archiveExtension = {
     'image/jpeg': 'jpg',
     'image/jpg': 'jpg',
     'image/png': 'png',
     'image/webp': 'webp',
+    'image/heic': 'jpg',
+    'image/heif': 'jpg',
   };
   const validSnapshotExtensions = {
     'image/jpeg': {'jpg', 'jpeg'},
     'image/jpg': {'jpg', 'jpeg'},
     'image/png': {'png'},
     'image/webp': {'webp'},
+    'image/heic': {'jpg'},
+    'image/heif': {'jpg'},
   };
   final seen = <String>{};
   final archived = <SelectedImage, String>{};
@@ -70,7 +80,11 @@ Result<DatasetManifest> archiveImages(List<SelectedImage> images) {
         ArchivedImage(
           sorted[i],
           '${(i + 1).toString().padLeft(4, '0')}.${archived[sorted[i]]}',
-          (sorted[i].contentType.isEmpty
+          (const {'heic', 'heif', 'hif'}.contains(
+                    sorted[i].name.split('.').last.toLowerCase(),
+                  )
+                  ? 'image/jpeg'
+                  : sorted[i].contentType.isEmpty
                   ? sourceMime[sorted[i].name.split('.').last.toLowerCase()]!
                   : sorted[i].contentType.toLowerCase())
               .replaceFirst('image/jpg', 'image/jpeg'),
