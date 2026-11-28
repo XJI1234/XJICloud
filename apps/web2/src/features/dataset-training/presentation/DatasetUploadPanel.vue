@@ -408,6 +408,11 @@ async function processFolder() {
     succeeded = await applyRules(summary, rules.value, generation, (progress) => {
       if (generation === preparationGeneration) recommendationProgress.value = progress
     })
+    if (generation === preparationGeneration && succeeded && total > 0 && preparedDataset.value?.images.length === 0) {
+      preparedDataset.value = null
+      statusMessage.value = ''
+      succeeded = false
+    }
     if (generation === preparationGeneration && succeeded) {
       recommendationVisible.value = false
     } else if (generation === preparationGeneration && recommendationVisible.value) {
