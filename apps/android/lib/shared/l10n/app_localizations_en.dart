@@ -468,7 +468,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get datasetValidation =>
-      'Choose 1–9999 nonempty, decodable JPG, PNG, WebP or still HEIC/HEIF/HIF images. Transparent PNG/WebP remains unsupported; HEIF transparency is flattened to opaque white without alpha.';
+      'Choose 1–9999 nonempty, decodable JPG, PNG, WebP or still HEIC/HEIF/HIF images. Transparent PNG/WebP remains unsupported; HEIF transparency is flattened to an opaque white or black background without alpha.';
 
   @override
   String get datasetDiscard => 'Cancel upload and clear sources';
