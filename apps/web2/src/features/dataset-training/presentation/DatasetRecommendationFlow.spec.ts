@@ -4,8 +4,9 @@ import i18n from '@/app/i18n'
 import type { Web2Container } from '@/app/container.types'
 import { createJobWatchHub } from '@/features/dataset-training/application/job-watch-hub'
 import type { TrainingJobRepository } from '@/features/dataset-training/domain/repositories/training-job.repository'
-import { ok, type Result } from '@/shared/result'
+import { err, ok, type Result } from '@/shared/result'
 import { CONTAINER_KEY } from '@/shared/di'
+import { DomainError } from '@/shared/domain-error'
 import DatasetUploadPanel from './DatasetUploadPanel.vue'
 
 // Build a browser File with the folder metadata supplied by webkitdirectory.
@@ -14,6 +15,16 @@ function folderFile(path: string, type = '') {
   const file = new File([name], name, { type })
   Object.defineProperty(file, 'webkitRelativePath', { value: path })
   return file
+}
+
+// Produce a File-compatible value that makes output validation throw.
+function crashingFile(message: string) {
+  return new Proxy(new File(['bad output'], 'converted.jpg', { type: 'image/jpeg' }), {
+    get(target, property, receiver) {
+      if (property === 'name') throw new Error(message)
+      return Reflect.get(target, property, receiver)
+    },
+  })
 }
 
 // Resolve conversion results explicitly so the dialog progress is observable.
@@ -29,7 +40,7 @@ async function mountPanel(
   options: { convertToJpeg?: (file: File) => Promise<Result<File>> } = {},
 ) {
   const jobs = {
-    createDataset: vi.fn(),
+    createDataset: vi.fn(async () => err(new DomainError('UNKNOWN'))),
     completeUpload: vi.fn(),
     deleteDataset: vi.fn(),
     getById: vi.fn(),
@@ -376,16 +387,162 @@ describe('dataset recommendation flow', () => {
     }
   })
 
-  it('keeps the direct path for a flat JPEG-only folder', async () => {
-    const view = await mountPanel([folderFile('set/root.jpg', 'image/jpeg')])
+  it('keeps the direct path for a flat folder containing only JPG and JPEG images', async () => {
+    const view = await mountPanel([
+      folderFile('set/root.jpg', 'image/jpeg'),
+      folderFile('set/other.jpeg', 'image/jpeg'),
+    ])
     try {
       await vi.waitFor(() => expect(view.root.querySelector('.dataset-archive-summary')).not.toBeNull())
       expect(document.querySelector('.recommendation-content')).toBeNull()
       const startUpload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 1 }))!
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 2 }))!
       expect(startUpload.disabled).toBe(false)
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('可上传 2 张图片')
       expect(view.convertToJpeg).not.toHaveBeenCalled()
       expect(view.jobs.createDataset).not.toHaveBeenCalled()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('closes after partial conversion failure, lists failures first, preserves results on cancel, and uploads successes', async () => {
+    const convertToJpeg = vi.fn(async (file: File) => file.name === 'z-fail.png'
+      ? err<File>(new DomainError('DATASET_CONVERSION_FAILED'))
+      : ok(new File(['converted'], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' })))
+    const view = await mountPanel([
+      folderFile('set/a-ok.jpg', 'image/jpeg'),
+      folderFile('set/c-ok.webp', 'image/webp'),
+      folderFile('set/z-fail.png', 'image/png'),
+    ], { convertToJpeg })
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).not.toBeNull())
+      const accept = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
+      accept.click()
+
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('转换失败跳过 1 张图片')
+      expect([...view.root.querySelectorAll('.dataset-detail-row')].map((row) => row.textContent))
+        .toEqual([
+          expect.stringContaining('z-fail.png'),
+          expect.stringContaining('a-ok.jpg'),
+          expect.stringContaining('c-ok.webp'),
+        ])
+
+      const input = view.root.querySelector<HTMLInputElement>('input[type="file"]')!
+      const inputClick = vi.spyOn(input, 'click')
+      const reselect = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.reselectFolder'))!
+      expect(reselect).toBeDefined()
+      reselect.click()
+      expect(inputClick).toHaveBeenCalledOnce()
+      expect(document.querySelector('.recommendation-content')).toBeNull()
+
+      Object.defineProperty(input, 'files', { configurable: true, value: [] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await nextTick()
+
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('转换失败跳过 1 张图片')
+      expect([...view.root.querySelectorAll('.dataset-detail-row')].map((row) => row.textContent))
+        .toEqual([
+          expect.stringContaining('z-fail.png'),
+          expect.stringContaining('a-ok.jpg'),
+          expect.stringContaining('c-ok.webp'),
+        ])
+
+      const upload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 2 }))!
+      expect(upload.disabled).toBe(false)
+      upload.click()
+      await vi.waitFor(() => expect(view.jobs.createDataset).toHaveBeenCalledOnce())
+      const createDataset = vi.mocked(view.jobs.createDataset)
+      const archive = createDataset.mock.calls[0]![1]
+      expect(archive.files.map((file) => file.originalName)).toEqual(['a-ok.jpg', 'c-ok.webp'])
+      expect(archive.manifest.files.map((file) => file.originalName)).toEqual(['a-ok.jpg', 'c-ok.webp'])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('keeps the dialog open with a retry action after a processing error, then retries successfully', async () => {
+    const convertToJpeg = vi.fn()
+      .mockResolvedValueOnce(ok(crashingFile('conversion process crashed')))
+      .mockResolvedValueOnce(ok(new File(['converted'], 'photo.jpg', { type: 'image/jpeg' })))
+    const view = await mountPanel([
+      folderFile('set/root.jpg', 'image/jpeg'),
+      folderFile('set/photo.png', 'image/png'),
+    ], { convertToJpeg })
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).not.toBeNull())
+      const accept = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
+      accept.click()
+
+      await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent)
+        .toContain('conversion process crashed'))
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      const retry = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.recommendationRetry'))!
+      const manual = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationManual')))!
+      expect(retry.disabled).toBe(false)
+      expect(manual.disabled).toBe(false)
+
+      retry.click()
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('转换成功 1 张')
+      expect(convertToJpeg).toHaveBeenCalledTimes(2)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('shows a scan error without a recommendation dialog and allows reselecting the folder', async () => {
+    const view = await mountPanel([new File(['image'], 'orphan.jpg', { type: 'image/jpeg' })])
+    try {
+      await vi.waitFor(() => expect(view.root.querySelector('.upload-error')?.textContent)
+        .toContain(i18n.global.t('errors.DATASET_PATH_UNAVAILABLE')))
+      expect(document.querySelector('.recommendation-content')).toBeNull()
+
+      const input = view.root.querySelector<HTMLInputElement>('input[type="file"]')!
+      const inputClick = vi.spyOn(input, 'click')
+      const reselect = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.reselectFolder'))!
+      expect(reselect).toBeDefined()
+      reselect.click()
+      expect(inputClick).toHaveBeenCalledOnce()
+      expect(document.querySelector('.recommendation-content')).toBeNull()
+
+      Object.defineProperty(input, 'files', { configurable: true, value: [] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await nextTick()
+      expect(view.root.querySelector('.upload-error')?.textContent)
+        .toContain(i18n.global.t('errors.DATASET_PATH_UNAVAILABLE'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  it('disables upload when every conversion fails and no successful image remains', async () => {
+    const convertToJpeg = vi.fn(async () => err<File>(new DomainError('DATASET_CONVERSION_FAILED')))
+    const view = await mountPanel([
+      folderFile('set/one.png', 'image/png'),
+      folderFile('set/two.webp', 'image/webp'),
+    ], { convertToJpeg })
+    try {
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).not.toBeNull())
+      const accept = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find((button) => button.textContent?.includes(i18n.global.t('dataset.recommendationAccept')))!
+      accept.click()
+
+      await vi.waitFor(() => expect(document.querySelector('.recommendation-content')).toBeNull())
+      const upload = [...view.root.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 0 }))!
+      expect(upload.disabled).toBe(true)
+      expect(view.root.querySelector('.dataset-archive-summary')?.textContent).toContain('可上传 0 张图片')
+      expect(view.jobs.createDataset).not.toHaveBeenCalled()
+      expect(view.put).not.toHaveBeenCalled()
     } finally {
       await view.cleanup()
     }
