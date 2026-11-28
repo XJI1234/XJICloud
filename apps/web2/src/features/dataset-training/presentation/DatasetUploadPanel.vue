@@ -21,7 +21,7 @@ import type {
 } from '@/features/dataset-training/domain/entities/dataset-preprocessing.entity'
 
 type HandlingMode = 'manual' | 'automatic'
-type RecommendationState = 'ready' | 'processing' | 'progress'
+type RecommendationState = 'ready' | 'processing' | 'progress' | 'error'
 type FolderClassification = { jpeg: number; nonJpeg: number; nonImage: number }
 type RecommendationCounts = {
   upload: number
@@ -55,11 +55,13 @@ const folderInputRef = ref<HTMLInputElement | null>(null)
 const datasetName = ref('')
 const folderSummary = ref<FolderSummary | null>(null)
 const mode = ref<HandlingMode | null>(null)
+const scanFailed = ref(false)
 const rules = ref<ProcessingRules>({ directories: null, nonImages: null, nonJpeg: null })
 const preparedDataset = ref<PreparedDataset | null>(null)
 const recommendationVisible = ref(false)
 const recommendationState = ref<RecommendationState>('ready')
 const recommendationProgress = ref<DatasetPreparationProgress>({ current: 0, total: 0 })
+const recommendationError = ref('')
 const detailPage = ref(0)
 const processing = ref(false)
 let preparationGeneration = 0
@@ -172,8 +174,13 @@ const uploadButtonLabel = computed(() => preparedProjection.value
   ? t('dataset.uploadSuccessfulImages', { count: preparedProjection.value.imageCount })
   : t('dataset.startUpload'))
 
+const hasConversionFailures = computed(
+  () => (preparedProjection.value?.skipped.conversionFailed ?? 0) > 0,
+)
 const folderActionLabel = computed(() =>
-  mode.value === 'manual' ? t('dataset.reselectFolder') : t('dataset.selectFolder'),
+  mode.value === 'manual' || scanFailed.value || hasConversionFailures.value
+    ? t('dataset.reselectFolder')
+    : t('dataset.selectFolder'),
 )
 
 const manualSources = computed(() => {
@@ -201,6 +208,12 @@ const detailRows = computed<DetailRow[]>(() => {
           reason: entry.reason!,
           error: entry.error ? formatDomainError(t, entry.error) : null,
         })
+      .sort((left, right) => {
+        const leftFailed = left.kind === 'skipped' && left.reason === 'conversion-failed'
+        const rightFailed = right.kind === 'skipped' && right.reason === 'conversion-failed'
+        if (leftFailed !== rightFailed) return leftFailed ? -1 : 1
+        return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+      })
   }
   return manualSources.value.map((source) => ({ path: source.relativePath, kind: 'manual' }))
 })
@@ -279,9 +292,11 @@ async function applyRules(
 function resetFolder() {
   folderSummary.value = null
   mode.value = null
+  scanFailed.value = false
   recommendationVisible.value = false
   recommendationState.value = 'ready'
   recommendationProgress.value = { current: 0, total: 0 }
+  recommendationError.value = ''
   rules.value = { directories: null, nonImages: null, nonJpeg: null }
   clearPreparedResult()
 }
@@ -301,6 +316,7 @@ async function handleFolderSelect(event: Event) {
     const [error, summary] = await training.inspectFolder(files)
     if (generation !== preparationGeneration) return
     if (error || !summary) {
+      scanFailed.value = true
       errorMessage.value = formatDomainError(t, error)
       return
     }
@@ -320,7 +336,10 @@ async function handleFolderSelect(event: Event) {
       recommendationVisible.value = true
     }
   } catch (error) {
-    if (generation === preparationGeneration) errorMessage.value = formatDomainError(t, error)
+    if (generation === preparationGeneration) {
+      scanFailed.value = true
+      errorMessage.value = formatDomainError(t, error)
+    }
   } finally {
     if (generation === preparationGeneration) processing.value = false
   }
@@ -339,6 +358,7 @@ function enterManualMode() {
   recommendationVisible.value = false
   recommendationState.value = 'ready'
   recommendationProgress.value = { current: 0, total: 0 }
+  recommendationError.value = ''
   mode.value = 'manual'
   clearPreparedResult()
   statusMessage.value = t('dataset.manualReselect')
@@ -377,6 +397,7 @@ async function processFolder() {
   const summary = folderSummary.value
   if (!summary || !automaticRulesComplete.value || processing.value || pending.value) return
   clearPreparedResult()
+  recommendationError.value = ''
   const total = rules.value.nonJpeg === 'convert' ? folderRuleProjection.value?.nonJpegSources.length ?? 0 : 0
   recommendationProgress.value = { current: 0, total }
   recommendationState.value = total > 0 ? 'progress' : 'processing'
@@ -387,16 +408,21 @@ async function processFolder() {
     succeeded = await applyRules(summary, rules.value, generation, (progress) => {
       if (generation === preparationGeneration) recommendationProgress.value = progress
     })
-    if (generation === preparationGeneration && succeeded) recommendationVisible.value = false
+    if (generation === preparationGeneration && succeeded) {
+      recommendationVisible.value = false
+    } else if (generation === preparationGeneration && recommendationVisible.value) {
+      recommendationError.value = errorMessage.value || t('dataset.recommendationError')
+    }
   } catch (error) {
     if (generation !== preparationGeneration) return
     preparedDataset.value = null
     errorMessage.value = formatDomainError(t, error)
-    statusMessage.value = t('dataset.manualReselect')
+    recommendationError.value = errorMessage.value
+    statusMessage.value = ''
   } finally {
     if (generation === preparationGeneration) {
       processing.value = false
-      if (!succeeded && recommendationVisible.value) recommendationState.value = 'ready'
+      if (!succeeded && recommendationVisible.value) recommendationState.value = 'error'
     }
   }
 }
@@ -634,10 +660,12 @@ async function uploadArchive() {
       :show-non-image-rule="hasNonImageFiles"
       :state="recommendationState"
       :progress="recommendationProgress"
+      :error="recommendationError"
       @update:include-subfolders="selectDirectoryScope($event ? 'recursive' : 'root-only')"
       @update:convert-non-jpeg="selectNonJpegRule($event ? 'convert' : 'exclude')"
       @manual="enterManualMode"
       @accept="acceptRecommendation"
+      @retry="processFolder"
     />
     <WaitOverlay
       :cancellable="!waitView.complete"
