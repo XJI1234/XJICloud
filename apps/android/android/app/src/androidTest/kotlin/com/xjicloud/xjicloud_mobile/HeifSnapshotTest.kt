@@ -1,5 +1,6 @@
 package com.xjicloud.xjicloud_mobile
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.media.ExifInterface
@@ -14,9 +15,12 @@ class HeifSnapshotTest : Instrumentation() {
     override fun onStart() {
         val cases = listOf(
             "gps-heif" to { testGpsIsPreserved("gps-exif-identifier.heic", "image/heic") },
-            // PNG/WebP GPS fixtures are Ticket 03; API 35 reads no GPS from the current files.
+            "gps-png" to { testGpsIsPreserved("metadata.png", "image/png") },
+            "gps-webp" to { testGpsIsPreserved("metadata.webp", "image/webp") },
             "static" to ::testNoGpsStaticHeifProducesJpeg,
+            "static-png-webp" to ::testNoGpsPngAndWebpDoNotInventGps,
             "transparent" to ::testTransparentHeifProducesOpaqueJpeg,
+            "transparent-png-webp" to ::testTransparentPngAndWebpAreRejected,
             "invalid" to ::testSequenceAndTruncatedHeifFail,
         )
         val results = cases.map { (name, test) ->
@@ -57,7 +61,7 @@ class HeifSnapshotTest : Instrumentation() {
         } catch (error: Throwable) { output.delete(); throw error }
     }
 
-    // Verifies that synthetic source GPS survives HEIF-to-JPEG conversion.
+    // Verifies that synthetic source GPS survives conversion for all supported formats.
     private fun testGpsIsPreserved(name: String, type: String) {
         run {
             val source = fixture(name)
@@ -72,7 +76,9 @@ class HeifSnapshotTest : Instrumentation() {
                 assertEquals(sourceLocation[0], location[0], 0.00001f)
                 assertEquals(sourceLocation[1], location[1], 0.00001f)
                 for (tag in listOf(ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP)) {
-                    assertEquals("$name $tag", original.getAttribute(tag), actual.getAttribute(tag))
+                    val value = original.getAttribute(tag)
+                    assertTrue("fixture GPS tag missing: $name $tag", value != null)
+                    assertEquals("$name $tag", value, actual.getAttribute(tag))
                 }
                 assertEquals(1, actual.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1))
             } finally { source.delete(); output.delete() }
@@ -93,6 +99,31 @@ class HeifSnapshotTest : Instrumentation() {
         } finally { source.delete(); output.delete() }
     }
 
+    // Verifies that PNG/WebP conversions do not invent GPS when the source has none.
+    fun testNoGpsPngAndWebpDoNotInventGps() {
+        val source = fixture("no-gps.heic")
+        val bitmap = BitmapFactory.decodeFile(source.absolutePath) ?: throw AssertionError("fixture decode failed")
+        try {
+            for ((name, format, type) in listOf(
+                Triple("no-gps.png", Bitmap.CompressFormat.PNG, "image/png"),
+                Triple("no-gps.webp", Bitmap.CompressFormat.WEBP_LOSSLESS, "image/webp"),
+            )) {
+                val input = File(targetContext.cacheDir, name)
+                try {
+                    input.outputStream().use { assertTrue(bitmap.compress(format, 100, it)) }
+                    val output = convert(input, type)
+                    try {
+                        assertFalse(ExifInterface(output.absolutePath).getLatLong(FloatArray(2)))
+                        val decoded = BitmapFactory.decodeFile(output.absolutePath) ?: throw AssertionError("JPEG decode failed")
+                        assertEquals(451, decoded.width)
+                        assertEquals(461, decoded.height)
+                        decoded.recycle()
+                    } finally { output.delete() }
+                } finally { input.delete() }
+            }
+        } finally { source.delete(); bitmap.recycle() }
+    }
+
     // Ensures the known transparent HEIF is flattened to an opaque JPEG background.
     fun testTransparentHeifProducesOpaqueJpeg() {
         val source = fixture("alpha.heic")
@@ -106,6 +137,26 @@ class HeifSnapshotTest : Instrumentation() {
             assertTrue((Color.red(pixel) < 9 && Color.green(pixel) < 9 && Color.blue(pixel) < 9) || (Color.red(pixel) > 246 && Color.green(pixel) > 246 && Color.blue(pixel) > 246))
             bitmap.recycle()
         } finally { source.delete(); output.delete() }
+    }
+
+    // Ensures PNG/WebP keep rejecting transparency while HEIF remains the flattening exception.
+    fun testTransparentPngAndWebpAreRejected() {
+        val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.TRANSPARENT) }
+        val png = File(targetContext.cacheDir, "transparent.png")
+        val webp = File(targetContext.cacheDir, "transparent.webp")
+        try {
+            png.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            webp.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSLESS, 100, it)) }
+            for ((input, type) in listOf(png to "image/png", webp to "image/webp")) {
+                val output = File.createTempFile("transparent-", ".jpg", targetContext.cacheDir)
+                try {
+                    try {
+                        input.inputStream().use { ImageSnapshotWriter.write(it, type, output, 20_000_000) { false } }
+                        fail("Accepted transparent ${input.name}")
+                    } catch (_: IllegalArgumentException) { }
+                } finally { output.delete() }
+            }
+        } finally { png.delete(); webp.delete(); bitmap.recycle() }
     }
 
     // Rejects sequence containers and truncated images instead of publishing a JPEG.

@@ -61,9 +61,10 @@ internal object ImageSnapshotWriter {
             require((options.outMimeType == sourceType || sourceType == "image/heif" && options.outMimeType == "image/heic") && bitmap.width > 0 && bitmap.height > 0)
             val normalized = orient(bitmap, exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL))
             try {
-                val opaque = flatten(normalized)
+                val opaque = if (sourceType == "image/heif") flatten(normalized)
+                    else { requireOpaque(normalized, cancelled); normalized }
                 try { part.outputStream().use { output -> require(opaque.compress(Bitmap.CompressFormat.JPEG, 100, output)); output.fd.sync() } }
-                finally { opaque.recycle() }
+                finally { if (opaque !== normalized) opaque.recycle() }
             } finally { if (normalized !== bitmap) normalized.recycle() }
             require(part.length() in 1..limit)
             val outputExif = ExifInterface(part.absolutePath)
@@ -92,6 +93,18 @@ internal object ImageSnapshotWriter {
         return if (matrix.isIdentity) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
+    // Rejects PNG/WebP images with any non-opaque pixel.
+    private fun requireOpaque(bitmap: Bitmap, cancelled: () -> Boolean) {
+        if (!bitmap.hasAlpha()) return
+        val row = IntArray(bitmap.width)
+        for (y in 0 until bitmap.height) {
+            if (cancelled()) throw InterruptedException()
+            bitmap.getPixels(row, 0, bitmap.width, 0, y, bitmap.width, 1)
+            for (pixel in row) require(pixel ushr 24 == 0xff)
+        }
+    }
+
+    // Flattens HEIF transparency onto an opaque white background.
     private fun flatten(bitmap: Bitmap): Bitmap {
         if (!bitmap.hasAlpha()) return bitmap
         val result = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
