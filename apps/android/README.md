@@ -1,6 +1,6 @@
 # XJICloud 移动客户端
 
-状态：2026-11-12（训练任务云状态同步 2026-11-11 计划、2026-11-12 收口），登录会话、工程管理、模型分片/缓存、图片前台上传/任务管理及正式原生 Viewer 已落地，客户端 Phone/Pad 收口及最终代码审查完成。训练任务面板已同步展示 ECI 云生命周期状态（computeStatus/cloudStatus/原因/取消中/正在清理云端资源），取消、删除与观察策略对齐 web2；269 项 Flutter 测试通过。本次云状态同步只完成自动化与 arm64 构建验证，未做设备或真云 E2E，Phone/Pad 云状态行未单独单测；证据见 [云状态验证](docs/verification/training-cloud-status-2026-11-11.md)（t4 门禁 + t7 修复复验）与 [WSL 工具链](docs/verification/toolchain-2026-11-11.md)。已知非阻断项：取消响应显示两项标记均已归零时不会立即校正旧的活动观察，最迟在下一次 15 秒校正后停止。真实 SDK 生命周期及隔离本机双账号用户链各在真机通过 1 项。分阶段证据见 [真机矩阵](docs/verification/android-device-matrix.md)、[用户路径](docs/verification/mobile-journey.md) 与 [最终审查](docs/verification/android-final-review.md)。部署 Worker 尚未完成测试任务，完整训练/产物下载 E2E 未通过；其他设备与发行门槛仍按计划保留未验收。
+状态：2026-11-12（训练任务云状态同步 2026-11-11 计划、2026-11-12 收口），登录会话、工程管理、模型分片/缓存、图片前台上传/任务管理及正式原生 Viewer 已落地，客户端 Phone/Pad 收口及最终代码审查完成。训练任务面板已同步展示 ECI 云生命周期状态（computeStatus/cloudStatus/原因/取消中/正在清理云端资源），取消、删除与观察策略对齐 web2；281 项 Flutter 测试通过。本次云状态同步只完成自动化与 arm64 构建验证，未做设备或真云 E2E，Phone/Pad 云状态行未单独单测；证据见 [云状态验证](docs/verification/training-cloud-status-2026-11-11.md)（t4 门禁 + t7 修复复验）与 [WSL 工具链](docs/verification/toolchain-2026-11-11.md)。已知非阻断项：取消响应显示两项标记均已归零时不会立即校正旧的活动观察，最迟在下一次 15 秒校正后停止。真实 SDK 生命周期及隔离本机双账号用户链各在真机通过 1 项。分阶段证据见 [真机矩阵](docs/verification/android-device-matrix.md)、[用户路径](docs/verification/mobile-journey.md) 与 [最终审查](docs/verification/android-final-review.md)。部署 Worker 尚未完成测试任务，完整训练/产物下载 E2E 未通过；其他设备与发行门槛仍按计划保留未验收。
 
 目录名沿用需求 `apps/android`，iOS 平台尚未创建。普通入口提供主页、工程管理、模型查看、我的四个底栏入口与中央上传；图片训练与模型分片是独立流程。正式 Viewer 可打开本机 PLY/SPZ 或工程模型，训练产物保持独立身份，不伪装为工程模型。
 
@@ -49,7 +49,7 @@ flutter build apk --debug --target-platform android-arm64 -t lib/main_probe.dart
 
 - 登录、注册、验证码、会话到期处理。
 - 主页、工程增删改查、按账号保存最近 5 个工程。
-- 图片多选/目录导入、逻辑归档、OSS 前台上传、服务端训练状态与 ECI 云生命周期展示（取消中、清理中提示；清理未确认时禁止删除记录）。
+- 图片多选/目录导入，支持 JPG/JPEG、PNG、WebP 和静态 HEIC/HEIF/HIF；非 JPEG 本地转 JPEG 并保留标准 GPS，透明 PNG/WebP 拒绝，HEIF 透明区域不保留 alpha；逻辑归档、OSS 前台上传、服务端训练状态与 ECI 云生命周期展示（取消中、清理中提示；清理未确认时禁止删除记录）。
 - 工程模型管理、PLY/SPZ 分片上传、鉴权下载与账号隔离缓存。
 - 本机/云端普通模型查看：Android Native3DGS SDK 0.2.2。
 - 我的：账号展示、语言、缓存管理、帮助、退出。

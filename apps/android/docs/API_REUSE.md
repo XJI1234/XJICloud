@@ -59,9 +59,9 @@ SSE parser 需要增量 UTF-8、半帧缓存、CRLF/LF、多行 data、注释/�
 
 ## 4. 图片逻辑归档
 
-不是 ZIP/TAR。系统选择器 → 过滤 JPG/JPEG/PNG/WebP → 按相对目录/文件名稳定排序（同名以选择序号作确定性次序）→ `0001.jpg` 等四位名 → manifest v1 → 每图 PUT + manifest PUT → complete。
+不是 ZIP/TAR。系统选择器 → 过滤 JPG/JPEG、PNG、WebP 与静态 HEIC/HEIF/HIF → 按相对目录/文件名稳定排序（同名以选择序号作确定性次序）→ 本地规范化（JPEG 原字节；PNG/WebP/静态 HEIF 转 JPEG）→ `0001.jpg` 等四位名 → manifest v1 → 每图 PUT + manifest PUT → complete。
 
-Manifest：`{version:1,imageCount:N,files:[{archivedName,originalName,contentType,sizeBytes}]}`。后端归档名正则是 `\\d{4}\\.(jpg|jpeg|png|webp)`，因此客户端明确限制 **1–9999 张**，超出提示拆分；不能仅用 padLeft 产生 10000.jpg 再让服务端拒绝。MIME 与扩展一致，不支持 HEIC 不自动转码，空文件拒绝。
+Manifest：`{version:1,imageCount:N,files:[{archivedName,originalName,contentType,sizeBytes}]}`。后端归档名正则是 `\\d{4}\\.(jpg|jpeg|png|webp)`，因此客户端明确限制 **1–9999 张**，超出提示拆分；不能仅用 padLeft 产生 10000.jpg 再让服务端拒绝。上传对象的 MIME 与扩展一致；Android 会把所有非 JPEG 源规范化为 JPEG，并保留标准 GPS。源无 GPS 时输出不新增，透明 PNG/WebP 拒绝，HEIF 透明区域不保留 alpha；多帧序列、损坏或无法可靠保留 GPS 的图片拒绝。空文件拒绝。
 
 选择器没有目录相对路径时按名称 + 原始选择序号排序，页面展示最终顺序。任务保存同一 manifest 与来源身份，恢复不重新排序重命名。非 seek 来源要受控缓存；大模型/大量图片用流，不能 `readAsBytes` 全量聚合后跨通道。
 

@@ -430,7 +430,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get datasetPolicy =>
-      'Choose 1–9999 JPG, PNG or WebP images. JPG uploads unchanged; PNG/WebP convert to JPEG. Uploads pause in the background.';
+      'Choose 1–9999 JPG, PNG, WebP or still HEIC/HEIF/HIF images. JPG uploads unchanged; other formats convert locally to JPEG with standard GPS preserved. Uploads pause in the background.';
 
   @override
   String get datasetName => 'Dataset name';
@@ -468,7 +468,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get datasetValidation =>
-      'Choose 1–9999 nonempty, decodable JPG, PNG or WebP images. Fully opaque images are supported; images with transparent pixels and HEIC are unsupported.';
+      'Choose 1–9999 nonempty, decodable JPG, PNG, WebP or still HEIC/HEIF/HIF images. Transparent PNG/WebP remains unsupported; HEIF transparency is flattened to opaque white without alpha.';
 
   @override
   String get datasetDiscard => 'Cancel upload and clear sources';

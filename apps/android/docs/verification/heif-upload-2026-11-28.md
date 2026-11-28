@@ -7,7 +7,7 @@
 - API35 x86_64 设备仪器测试通过：HEIF GPS、无 GPS 静态图、透明图、序列/截断拒绝共 4 项。
 - Kotlin 单测 10 项、Flutter 测试 281 项、`flutter analyze`、x64 debug APK/测试 APK 构建和 arm64 debug APK 构建通过。
 - 真实 Android Upload 到 Dataset `READY` 及最终 OSS 对象读取本轮未执行；用户明确决定本轮不测 E2E。
-- PNG/WebP 的 GPS 保留仍属 Ticket 03。当前 API35 `ExifInterface.getLatLong()` 读不到两个现成 fixture 的 GPS，未将该项算作 HEIF 通过证据。
+- 本记录不把 PNG/WebP GPS 纳入 Ticket 02 结论；后续设备证据见 [PNG/WebP GPS 验证](png-webp-gps-2026-11-28.md)。
 - 未新增运行时依赖，未启动 ECI/GPU，未创建 TrainingJob。
 
 ## 被测代码
@@ -70,7 +70,7 @@ flutter build apk --debug --target-platform android-arm64
 - 真实 SAF 选择、Android Upload、Dataset `READY` 和最终 OSS JPEG 读取未执行。
 - 因此未在本轮独立确认最终对象 GPS、Orientation、图片尺寸、透明背景和清理结果；snapshot 边界已由设备仪器测试覆盖。
 - 未测试其他 Android 版本、OEM 设备或缺少平台 HEIF 解码器的设备。
-- PNG/WebP GPS 行为留给 Ticket 03，不纳入本次结论。
+- PNG/WebP GPS 行为由 Ticket 03 单独验证，不纳入本记录结论。
 
 ## 独立 Code Review
 
