@@ -165,7 +165,7 @@ public class AutoDlTaskDefaultsService {
     /** 按属性类型解析字符串并生成状态原因。 */
     private static ParsedValue parse(KeyDefinition definition, String rawValue) {
         String raw = rawValue == null ? "" : rawValue.trim();
-        return switch (definition.kind()) {
+        ParsedValue parsed = switch (definition.kind()) {
             case TEXT -> raw.isEmpty()
                     ? missing("未配置文本值")
                     : new ParsedValue(raw, VALID, "配置有效");
@@ -173,6 +173,7 @@ public class AutoDlTaskDefaultsService {
             case POSITIVE_INTEGER -> parsePositiveInteger(raw);
             case BOOLEAN -> parseBoolean(raw);
         };
+        return rawValue == null ? new ParsedValue(null, parsed.status(), parsed.reason()) : parsed;
     }
 
     /** 解析 GPU 型号列表，空列表按缺失处理。 */
