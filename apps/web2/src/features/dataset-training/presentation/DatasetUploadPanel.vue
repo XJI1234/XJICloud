@@ -10,8 +10,10 @@ import { useTransferSpeed } from '@/presentation/composables/useTransferSpeed'
 import { formatBytes } from '@/presentation/format'
 import { formatDomainError } from '@/presentation/errors'
 import { useDatasetTraining } from '@/features/dataset-training/presentation/composables/useDatasetTraining'
+import DatasetRecommendationDialog from './DatasetRecommendationDialog.vue'
 import { DomainError } from '@/shared/domain-error'
 import type {
+  DatasetPreparationProgress,
   FolderSummary,
   PreparedDataset,
   ProcessingRules,
@@ -19,6 +21,16 @@ import type {
 } from '@/features/dataset-training/domain/entities/dataset-preprocessing.entity'
 
 type HandlingMode = 'manual' | 'automatic'
+type RecommendationState = 'ready' | 'processing' | 'progress' | 'error'
+type FolderClassification = { jpeg: number; nonJpeg: number; nonImage: number }
+type RecommendationCounts = {
+  upload: number
+  unchanged: number
+  convert: number
+  ignored: number
+  excluded: number
+  notConverted?: number
+}
 const DETAIL_PAGE_SIZE = 10
 type DetailRow =
   | { path: string; kind: 'prepared'; archivedName: string | null; action: 'kept' | 'converted' }
@@ -43,8 +55,13 @@ const folderInputRef = ref<HTMLInputElement | null>(null)
 const datasetName = ref('')
 const folderSummary = ref<FolderSummary | null>(null)
 const mode = ref<HandlingMode | null>(null)
+const scanFailed = ref(false)
 const rules = ref<ProcessingRules>({ directories: null, nonImages: null, nonJpeg: null })
 const preparedDataset = ref<PreparedDataset | null>(null)
+const recommendationVisible = ref(false)
+const recommendationState = ref<RecommendationState>('ready')
+const recommendationProgress = ref<DatasetPreparationProgress>({ current: 0, total: 0 })
+const recommendationError = ref('')
 const detailPage = ref(0)
 const processing = ref(false)
 let preparationGeneration = 0
@@ -108,12 +125,29 @@ const preparedProjection = computed(() =>
   preparedDataset.value ? training.projectPrepared(preparedDataset.value) : null,
 )
 
-const folderClassifications = computed(() => {
+const folderClassifications = computed<FolderClassification>(() => {
   const sources = folderSummary.value?.sources ?? []
   return {
     jpeg: sources.filter((source) => source.kind === 'jpeg').length,
     nonJpeg: sources.filter((source) => source.kind === 'non-jpeg').length,
     nonImage: sources.filter((source) => source.kind === 'non-image').length,
+  }
+})
+
+const hasNonJpegImages = computed(() => folderClassifications.value.nonJpeg > 0)
+const hasNonImageFiles = computed(() => folderClassifications.value.nonImage > 0)
+const recommendationCounts = computed<RecommendationCounts>(() => {
+  const projection = folderRuleProjection.value
+  if (!projection) return { upload: 0, unchanged: 0, convert: 0, ignored: 0, excluded: 0 }
+  const converting = rules.value.nonJpeg === 'convert'
+  const converted = converting ? projection.nonJpegSources.length : 0
+  return {
+    upload: projection.jpegSources.length + converted,
+    unchanged: projection.jpegSources.length,
+    convert: converted,
+    ignored: projection.nonImageSources.length,
+    excluded: projection.excludedSources.length + projection.nonJpegSources.length - converted,
+    notConverted: projection.nonJpegSources.length - converted,
   }
 })
 
@@ -135,6 +169,18 @@ const canConfirm = computed(
     !pending.value &&
     preparedDataset.value !== null &&
     preparedProjection.value?.canArchive === true,
+)
+const uploadButtonLabel = computed(() => preparedProjection.value
+  ? t('dataset.uploadSuccessfulImages', { count: preparedProjection.value.imageCount })
+  : t('dataset.startUpload'))
+
+const hasConversionFailures = computed(
+  () => (preparedProjection.value?.skipped.conversionFailed ?? 0) > 0,
+)
+const folderActionLabel = computed(() =>
+  mode.value === 'manual' || scanFailed.value || hasConversionFailures.value
+    ? t('dataset.reselectFolder')
+    : t('dataset.selectFolder'),
 )
 
 const manualSources = computed(() => {
@@ -162,6 +208,12 @@ const detailRows = computed<DetailRow[]>(() => {
           reason: entry.reason!,
           error: entry.error ? formatDomainError(t, entry.error) : null,
         })
+      .sort((left, right) => {
+        const leftFailed = left.kind === 'skipped' && left.reason === 'conversion-failed'
+        const rightFailed = right.kind === 'skipped' && right.reason === 'conversion-failed'
+        if (leftFailed !== rightFailed) return leftFailed ? -1 : 1
+        return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+      })
   }
   return manualSources.value.map((source) => ({ path: source.relativePath, kind: 'manual' }))
 })
@@ -181,6 +233,7 @@ function skippedReasonLabelKey(reason: SkippedFile['reason']) {
   switch (reason) {
     case 'directory-excluded': return 'dataset.directoryExcluded'
     case 'non-image-ignored': return 'dataset.nonImageIgnored'
+    case 'not-converted': return 'dataset.recommendationNotConverted'
     case 'conversion-failed': return 'dataset.conversionFailed'
   }
 }
@@ -193,26 +246,31 @@ function clearPreparedResult() {
   errorMessage.value = ''
 }
 
-// Default to the root only when there are no nested files.
+// Start with the recommended scope and category rules for the selected folder.
 function rulesForSelection(summary: FolderSummary): ProcessingRules {
   return {
-    directories: summary.sources.some((source) => source.nested) ? null : 'root-only',
-    nonImages: null,
-    nonJpeg: null,
+    directories: summary.sources.some((source) => source.nested) ? 'recursive' : 'root-only',
+    nonImages: summary.sources.some((source) => source.kind === 'non-image') ? 'ignore' : null,
+    nonJpeg: summary.sources.some((source) => source.kind === 'non-jpeg') ? 'convert' : null,
   }
 }
 
 // Store only the preparation result for the current project and selection.
-async function applyRules(summary: FolderSummary, selectedRules: ProcessingRules, generation: number) {
-  const [error, result] = await training.prepare({ summary, rules: selectedRules })
-  if (generation !== preparationGeneration) return
+async function applyRules(
+  summary: FolderSummary,
+  selectedRules: ProcessingRules,
+  generation: number,
+  onProgress?: (progress: DatasetPreparationProgress) => void,
+): Promise<boolean> {
+  const [error, result] = await training.prepare({ summary, rules: selectedRules, onProgress })
+  if (generation !== preparationGeneration) return false
   if (error || !result) {
     preparedDataset.value = null
     errorMessage.value = formatDomainError(t, error)
     if (error?.code === 'DATASET_MANUAL_REQUIRED') {
       statusMessage.value = t('dataset.manualReselect')
     }
-    return
+    return false
   }
 
   preparedDataset.value = result
@@ -220,19 +278,25 @@ async function applyRules(summary: FolderSummary, selectedRules: ProcessingRules
   const projection = training.projectPrepared(result)
   if (projection.archiveError === 'DATASET_NO_IMAGES') {
     statusMessage.value = t('dataset.noImagesPrepared')
-    return
+    return true
   }
   if (projection.archiveError === 'DATASET_TOO_MANY_IMAGES') {
     errorMessage.value = formatDomainError(t, new DomainError('DATASET_TOO_MANY_IMAGES'))
-    return
+    return false
   }
   statusMessage.value = ''
+  return true
 }
 
 // Drop the selected folder and its derived state together.
 function resetFolder() {
   folderSummary.value = null
   mode.value = null
+  scanFailed.value = false
+  recommendationVisible.value = false
+  recommendationState.value = 'ready'
+  recommendationProgress.value = { current: 0, total: 0 }
+  recommendationError.value = ''
   rules.value = { directories: null, nonImages: null, nonJpeg: null }
   clearPreparedResult()
 }
@@ -252,6 +316,7 @@ async function handleFolderSelect(event: Event) {
     const [error, summary] = await training.inspectFolder(files)
     if (generation !== preparationGeneration) return
     if (error || !summary) {
+      scanFailed.value = true
       errorMessage.value = formatDomainError(t, error)
       return
     }
@@ -265,9 +330,16 @@ async function handleFolderSelect(event: Event) {
     )
     if (isDirectJpegFolder) {
       await applyRules(summary, rules.value, generation)
+    } else {
+      processing.value = false
+      mode.value = 'automatic'
+      recommendationVisible.value = true
     }
   } catch (error) {
-    if (generation === preparationGeneration) errorMessage.value = formatDomainError(t, error)
+    if (generation === preparationGeneration) {
+      scanFailed.value = true
+      errorMessage.value = formatDomainError(t, error)
+    }
   } finally {
     if (generation === preparationGeneration) processing.value = false
   }
@@ -278,6 +350,24 @@ function selectMode(nextMode: HandlingMode) {
   if (processing.value || pending.value) return
   mode.value = nextMode
   clearPreparedResult()
+}
+
+// Leave the recommendation untouched and let the user organize files locally.
+function enterManualMode() {
+  if (processing.value || pending.value) return
+  recommendationVisible.value = false
+  recommendationState.value = 'ready'
+  recommendationProgress.value = { current: 0, total: 0 }
+  recommendationError.value = ''
+  mode.value = 'manual'
+  clearPreparedResult()
+}
+
+// Run the current recommendation through the existing preprocessing flow.
+function acceptRecommendation() {
+  if (processing.value || pending.value || recommendationCounts.value.upload === 0) return
+  mode.value = 'automatic'
+  void processFolder()
 }
 
 // Update which directories are included.
@@ -306,17 +396,38 @@ async function processFolder() {
   const summary = folderSummary.value
   if (!summary || !automaticRulesComplete.value || processing.value || pending.value) return
   clearPreparedResult()
+  recommendationError.value = ''
+  const total = rules.value.nonJpeg === 'convert' ? folderRuleProjection.value?.nonJpegSources.length ?? 0 : 0
+  recommendationProgress.value = { current: 0, total }
+  recommendationState.value = total > 0 ? 'progress' : 'processing'
   const generation = ++preparationGeneration
   processing.value = true
+  let succeeded = false
   try {
-    await applyRules(summary, rules.value, generation)
+    succeeded = await applyRules(summary, rules.value, generation, (progress) => {
+      if (generation === preparationGeneration) recommendationProgress.value = progress
+    })
+    if (generation === preparationGeneration && succeeded && total > 0 && preparedDataset.value?.images.length === 0) {
+      preparedDataset.value = null
+      statusMessage.value = ''
+      succeeded = false
+    }
+    if (generation === preparationGeneration && succeeded) {
+      recommendationVisible.value = false
+    } else if (generation === preparationGeneration && recommendationVisible.value) {
+      recommendationError.value = errorMessage.value || t('dataset.recommendationError')
+    }
   } catch (error) {
     if (generation !== preparationGeneration) return
     preparedDataset.value = null
     errorMessage.value = formatDomainError(t, error)
-    statusMessage.value = t('dataset.manualReselect')
+    recommendationError.value = errorMessage.value
+    statusMessage.value = ''
   } finally {
-    if (generation === preparationGeneration) processing.value = false
+    if (generation === preparationGeneration) {
+      processing.value = false
+      if (!succeeded && recommendationVisible.value) recommendationState.value = 'error'
+    }
   }
 }
 
@@ -406,7 +517,7 @@ async function uploadArchive() {
     </label>
     <div class="dataset-upload-actions">
       <AppButton :disabled="processing || pending" @click="folderInputRef?.click()">
-        {{ t('dataset.selectFolder') }}
+        {{ folderActionLabel }}
       </AppButton>
     </div>
     <input
@@ -429,7 +540,7 @@ async function uploadArchive() {
       </div>
     </div>
 
-    <fieldset v-if="folderSummary && needsHandlingChoice" class="dataset-rule-group" :disabled="processing || pending">
+    <fieldset v-if="folderSummary && needsHandlingChoice && !recommendationVisible && mode === null" class="dataset-rule-group" :disabled="processing || pending">
       <legend>{{ t('dataset.handlingMode') }}</legend>
       <label class="dataset-rule-choice">
         <input type="radio" name="dataset-mode" :checked="mode === 'manual'" :disabled="processing || pending" @change="selectMode('manual')" />
@@ -443,7 +554,7 @@ async function uploadArchive() {
 
     <p v-if="showManualReselectPrompt" class="upload-status">{{ t('dataset.manualReselect') }}</p>
 
-    <div v-if="folderSummary && mode" class="dataset-preprocessing-rules">
+    <div v-if="folderSummary && mode === 'automatic' && !recommendationVisible && !processing && !preparedDataset && !automaticRulesComplete" class="dataset-preprocessing-rules">
       <fieldset v-if="nestedFiles" class="dataset-rule-group" :disabled="processing || pending">
         <legend>{{ t('dataset.directoryRule') }}</legend>
         <label class="dataset-rule-choice">
@@ -500,6 +611,7 @@ async function uploadArchive() {
           converted: preparedProjection.actions.converted,
           directoryExcluded: preparedProjection.skipped.directoryExcluded,
           nonImageIgnored: preparedProjection.skipped.nonImageIgnored,
+          notConverted: preparedProjection.skipped.notConverted,
           conversionFailed: preparedProjection.skipped.conversionFailed,
         }) }}
       </p>
@@ -536,11 +648,29 @@ async function uploadArchive() {
 
     <div class="dataset-upload-actions">
       <AppButton variant="primary" :disabled="!canConfirm" @click="uploadArchive">
-        {{ pending ? t('common.uploading') : t('dataset.startUpload') }}
+        {{ pending ? t('common.uploading') : uploadButtonLabel }}
       </AppButton>
     </div>
     <p v-if="statusMessage" class="upload-status">{{ statusMessage }}</p>
     <p v-if="errorMessage" class="upload-error">{{ errorMessage }}</p>
+    <DatasetRecommendationDialog
+      :visible="recommendationVisible"
+      :counts="recommendationCounts"
+      :classification="folderClassifications"
+      :include-subfolders="rules.directories === 'recursive'"
+      :convert-non-jpeg="rules.nonJpeg === 'convert'"
+      :show-subfolder-rule="nestedFiles"
+      :show-conversion-rule="hasNonJpegImages"
+      :show-non-image-rule="hasNonImageFiles"
+      :state="recommendationState"
+      :progress="recommendationProgress"
+      :error="recommendationError"
+      @update:include-subfolders="selectDirectoryScope($event ? 'recursive' : 'root-only')"
+      @update:convert-non-jpeg="selectNonJpegRule($event ? 'convert' : 'exclude')"
+      @manual="enterManualMode"
+      @accept="acceptRecommendation"
+      @retry="processFolder"
+    />
     <WaitOverlay
       :cancellable="!waitView.complete"
       :pausable="pausable && !waitView.complete"

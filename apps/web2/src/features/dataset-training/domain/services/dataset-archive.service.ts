@@ -121,7 +121,7 @@ export type PreparedDatasetProjection = {
   archiveError: 'DATASET_NO_IMAGES' | 'DATASET_TOO_MANY_IMAGES' | null
   imageCount: number
   actions: { kept: number; converted: number }
-  skipped: { directoryExcluded: number; nonImageIgnored: number; conversionFailed: number }
+  skipped: { directoryExcluded: number; nonImageIgnored: number; notConverted: number; conversionFailed: number }
   imageBytes: number
   totalBytes: number | null
   entries: readonly {
@@ -181,6 +181,7 @@ export function projectPreparedDataset(prepared: PreparedDataset): PreparedDatas
     skipped: {
       directoryExcluded: prepared.skipped.filter((item) => item.reason === 'directory-excluded').length,
       nonImageIgnored: prepared.skipped.filter((item) => item.reason === 'non-image-ignored').length,
+      notConverted: prepared.skipped.filter((item) => item.reason === 'not-converted').length,
       conversionFailed: prepared.skipped.filter((item) => item.reason === 'conversion-failed').length,
     },
     imageBytes,
