@@ -8,7 +8,7 @@ import {
   fetchOssConfig,
   renameOssAccessCredential,
   selectOssAccessCredential,
-  testOssAccessCredential,
+  testSavedOssAccessCredential,
   testOssConnection,
   updateOssConfig,
   type OssAccessCredentialResponse,
@@ -167,7 +167,7 @@ async function testCredential(item: OssAccessCredentialResponse) {
   errorMessage.value = ''
   delete testResults[item.id]
   try {
-    const response = await testOssAccessCredential(item.id)
+    const response = await testSavedOssAccessCredential(item.id)
     testResults[item.id] = response.detail
   } catch (error) {
     errorMessage.value = errorText(error, 'OSS Access Credential 测通失败')
