@@ -107,6 +107,24 @@ class AutodlRuntimeConnectionApiTest {
                 .isEqualTo(TOKEN);
     }
 
+    /** AutoDL 地址拒绝 HttpClient 不支持的协议。 */
+    @Test
+    void rejectsFtpAddress() throws Exception {
+        mockMvc.perform(put(RUNTIME_CONFIG + "/autodl")
+                        .header("X-Api-Key", API_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ECI_AUTODL_BASE_URL\":\"ftp://example.com\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    /** AutoDL 地址接受 HttpClient 支持的 HTTP(S) 协议。 */
+    @Test
+    void acceptsHttpAndHttpsAddresses() {
+        putConnection("http://example.com");
+        putConnection("https://example.com");
+    }
+
     /** 保存 AutoDL 地址并确认响应中的 source/value 来自数据库覆盖值。 */
     private void putConnection(String address) {
         try {
