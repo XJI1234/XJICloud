@@ -107,9 +107,13 @@ public class AutoDlTaskDefaultsService {
             if ("configurationProperties".equals(source.getName())) {
                 continue;
             }
+            Optional<String> sourceLabel = sourceLabel(source);
+            if (sourceLabel.isEmpty()) {
+                continue;
+            }
             Optional<String> value = readProperty(source, definition.key());
             if (value.isPresent()) {
-                return new ResolvedKey(definition, value.get(), sourceLabel(source));
+                return new ResolvedKey(definition, value.get(), sourceLabel.get());
             }
         }
         return new ResolvedKey(definition, null, MISSING);
@@ -132,27 +136,29 @@ public class AutoDlTaskDefaultsService {
         return indexed.isEmpty() ? Optional.empty() : Optional.of(String.join(",", indexed));
     }
 
-    /** 将属性源归类为契约允许的来源名称。 */
-    private static String sourceLabel(PropertySource<?> source) {
+    /** 只将明确的属性源归类为契约允许的来源名称。 */
+    private static Optional<String> sourceLabel(PropertySource<?> source) {
         String name = source.getName().toLowerCase(Locale.ROOT);
         String className = source.getClass().getName();
-        if (name.contains("systemenvironment")
-                || name.contains("systemproperties")
-                || name.contains("commandlineargs")
-                || name.contains("test properties")
-                || name.contains("environment")) {
-            return ENVIRONMENT;
+        if ("systemenvironment".equals(name)
+                || "systemproperties".equals(name)
+                || "commandlineargs".equals(name)
+                || name.contains("test properties")) {
+            return Optional.of(ENVIRONMENT);
         }
-        if (className.contains("OriginTracked") || name.contains("config resource")) {
-            return CONFIGURATION_FILE;
+        if (className.contains("OriginTracked") || name.startsWith("config resource")) {
+            return Optional.of(CONFIGURATION_FILE);
         }
-        return ENVIRONMENT;
+        return Optional.empty();
     }
 
     /** 解析并校验单个属性，保留原始值用于缺失或非法展示。 */
     private static PropertyView propertyView(KeyDefinition definition, ResolvedKey resolved) {
         ParsedValue parsed = parse(definition, resolved.rawValue());
-        String source = MISSING.equals(parsed.status()) ? MISSING : resolved.origin();
+        boolean explicitlyEmpty = resolved.rawValue() != null && resolved.rawValue().isBlank();
+        String source = explicitlyEmpty || !MISSING.equals(parsed.status())
+                ? resolved.origin()
+                : MISSING;
         return new PropertyView(definition, parsed.value(), parsed.status(), source, parsed.reason());
     }
 
@@ -246,7 +252,7 @@ public class AutoDlTaskDefaultsService {
     ) {
         String status = rangeStatus(from, to);
         String reason = rangeReason(from, to, status);
-        String source = rangeSource(from, to, status);
+        String source = rangeSource(from, to);
         Map<String, Object> value = orderedMap(
                 fromKey, from.value(),
                 toKey, to.value()
@@ -285,11 +291,8 @@ public class AutoDlTaskDefaultsService {
         return "起始值不能大于结束值";
     }
 
-    /** 范围字段优先显示最高优先级来源，缺失时显示 missing。 */
-    private static String rangeSource(PropertyView from, PropertyView to, String status) {
-        if (MISSING.equals(status)) {
-            return MISSING;
-        }
+    /** 范围字段优先显示最高优先级来源，全部缺失时显示 missing。 */
+    private static String rangeSource(PropertyView from, PropertyView to) {
         if (DATABASE.equals(from.source()) || DATABASE.equals(to.source())) {
             return DATABASE;
         }
@@ -346,9 +349,9 @@ public class AutoDlTaskDefaultsService {
         return String.valueOf(value);
     }
 
-    /** 创建缺失状态结果。 */
+    /** 创建保留空值展示的缺失状态结果。 */
     private static ParsedValue missing(String reason) {
-        return new ParsedValue(null, MISSING, reason);
+        return new ParsedValue("", MISSING, reason);
     }
 
     /** 支持的属性值类型。 */
