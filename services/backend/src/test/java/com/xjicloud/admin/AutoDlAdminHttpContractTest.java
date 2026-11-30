@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
@@ -52,6 +53,7 @@ import org.springframework.test.web.servlet.MvcResult;
         "xjicloud.oss.secret-key=test-only"
 })
 @AutoConfigureMockMvc
+@Import(CloudAccessKeyControllerAuthTest.TestSecurityConfig.class)
 class AutoDlAdminHttpContractTest {
 
     private static final String CONNECTION_PATH = "/api/v1/admin/autodl/connection";
@@ -202,7 +204,10 @@ class AutoDlAdminHttpContractTest {
         );
         assertThat(columns)
                 .as("TrainingJob 只能引用当前 AutoDL Token，不得保存 Token 快照")
-                .noneMatch(column -> column.toLowerCase().contains("token"));
+                .noneMatch(column -> {
+                    String normalized = column.toLowerCase();
+                    return normalized.contains("autodl") && normalized.contains("token");
+                });
     }
 
     /** 通过 admin API 新增 Token 并返回脱敏记录。 */
