@@ -45,11 +45,12 @@ public class EciManagerApplication {
             CloudResourceConfigService configService,
             EciProperties eciProperties,
             OssProperties ossProperties,
+            AutodlProperties autodlProperties,
             OssStorageService ossStorageService,
             RuntimeCredentialService runtimeCredentialService,
             PlatformTransactionManager transactionManager) {
         CloudResourceConfigRuntime runtime = new CloudResourceConfigRuntime(configService, eciProperties, ossProperties,
-                ossStorageService, runtimeCredentialService, new TransactionTemplate(transactionManager));
+                autodlProperties, ossStorageService, runtimeCredentialService, new TransactionTemplate(transactionManager));
         runtime.initialize();
         return runtime;
     }
@@ -65,6 +66,7 @@ public class EciManagerApplication {
         private final CloudResourceConfigService configService;
         private final EciProperties eciProperties;
         private final OssProperties ossProperties;
+        private final AutodlProperties autodlProperties;
         private final OssStorageService ossStorageService;
         private final RuntimeCredentialService runtimeCredentialService;
         private final TransactionTemplate transactions;
@@ -73,12 +75,14 @@ public class EciManagerApplication {
                 CloudResourceConfigService configService,
                 EciProperties eciProperties,
                 OssProperties ossProperties,
+                AutodlProperties autodlProperties,
                 OssStorageService ossStorageService,
                 RuntimeCredentialService runtimeCredentialService,
                 TransactionTemplate transactions) {
             this.configService = configService;
             this.eciProperties = eciProperties;
             this.ossProperties = ossProperties;
+            this.autodlProperties = autodlProperties;
             this.ossStorageService = ossStorageService;
             this.runtimeCredentialService = runtimeCredentialService;
             this.transactions = transactions;
@@ -112,6 +116,10 @@ public class EciManagerApplication {
             return save(() -> configService.saveAdvanced(updates));
         }
 
+        public CloudResourceConfigSnapshot saveAutodl(Map<String, String> updates) {
+            return save(() -> configService.saveAutodl(updates));
+        }
+
         public CloudResourceConfigSnapshot resetNetwork() {
             return save(configService::resetNetwork);
         }
@@ -122,6 +130,10 @@ public class EciManagerApplication {
 
         public CloudResourceConfigSnapshot resetAdvanced() {
             return save(configService::resetAdvanced);
+        }
+
+        public CloudResourceConfigSnapshot resetAutodl() {
+            return save(configService::resetAutodl);
         }
 
         /**
@@ -144,6 +156,7 @@ public class EciManagerApplication {
         private void apply(CloudResourceConfigSnapshot snapshot, OssStorageService.PreparedClients ossClients) {
             eciProperties.applyCloudConfig(snapshot);
             ossProperties.applyCloudConfig(snapshot);
+            autodlProperties.applyCloudConfig(snapshot);
             ossStorageService.applyRuntime(ossClients);
         }
 

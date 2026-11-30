@@ -26,4 +26,9 @@ public class AutodlProperties {
     public boolean hasTarget() {
         return StringUtils.hasText(baseUrl);
     }
+
+    /** 将当前运行时快照中的 AutoDL 地址投影到兼容属性。 */
+    public void applyCloudConfig(CloudResourceConfigSnapshot snapshot) {
+        setBaseUrl(snapshot.autodl().baseUrl());
+    }
 }

@@ -579,7 +579,7 @@ GPU 示例（贵、看库存；测完必须删）：
 
 8081 每种资源只持有**一把当前凭据**：`ECI_OPENAPI` / `OSS` 为成对 AccessKey，`AUTODL` 为单个 Token（AutoDL 私有云弹性部署 API），可通过 GET/PUT 热切、落盘、测通；以下凭据语义与 HTTP Api-Key 配置鉴权相互独立。
 
-- 8081 不提供多钥目录或按 id 选钥。主后端 8080 的密钥目录仅管理 `ECI_OPENAPI` 和 `OSS`；AutoDL Token 直接通过本节 8081 API 管理，不属于 8080 AK 目录。见[云访问密钥管理说明](./云访问密钥管理说明.md)。
+- 8081 不提供多钥目录或按 id 选钥。主后端 8080 为 `ECI_OPENAPI`、`OSS` 提供 AccessKey 目录，并为 AutoDL 提供独立 `autodl_token` 表；管理员在 8080 选用 AutoDL Token 后，8080 通过本节 PUT 热更新 8081 当前凭据。见[云访问密钥管理说明](./云访问密钥管理说明.md)。
 - GET / 响应 / 日志**永不返回 SK**（只给 `accessKeyHint`）。
 - 均需 `X-Api-Key`。无钥或错钥 → **401**，文案「无效或缺失的 Api-Key」。
 - 本期**不能**清空当前钥（避免误切 IMDS）。要换钥就 PUT 新的一对。
@@ -642,7 +642,7 @@ GPU 示例（贵、看库存；测完必须删）：
 | 成功 | 覆盖该 resource 当前凭据、落盘、热切；返回与 GET 相同结构 |
 | Mock 下 PUT ECI | 仍落盘，**不**建阿里云客户端 |
 
-AutoDL 单 Token 不缓存云客户端：每次调云现读库中当前 Token，PUT 后立即对创建、查询、取消与清理生效。API HOST 由 `eci.autodl.base-url`（`ECI_AUTODL_BASE_URL`）单独配置，与 Token 分开管理；未配置时不猜地址。
+AutoDL 单 Token 不缓存云客户端：每次调云现读库中当前 Token，PUT 后立即对创建、查询、取消与清理生效。API HOST 由 `eci.autodl.base-url`（`ECI_AUTODL_BASE_URL`）初始化，也可通过 `PUT /api/v1/eci/runtime-config/autodl` 修改；provider 和已保存 Token 测通在后续调用中立即读取新地址，无需重启。
 
 热切 ECI **不**取消已有任务；之后的 create/describe/delete 用新钥。切账号前应清旧账号实例。选钥不改 region / vswitch / sg / OSS endpoint。
 
@@ -710,7 +710,12 @@ curl -s -X POST "$BASE/api/v1/eci/runtime-credentials/test" \
   -H "X-Api-Key: $ECI_API_KEY" \
   -d '{"resource":"OSS","accessKeyId":"<AccessKeyId>","accessKeySecret":"<AccessKeySecret>"}'
 
-# AutoDL：先在 env/yml 配 ECI_AUTODL_BASE_URL，再保存 Token（PUT 后热生效）
+# AutoDL：可直接保存运行时地址，再保存 Token（两者都热生效）
+curl -s -X PUT "$BASE/api/v1/eci/runtime-config/autodl" \
+  -H "Content-Type: application/json" \
+  -H "X-Api-Key: $ECI_API_KEY" \
+  -d '{"ECI_AUTODL_BASE_URL":"https://autodl-private.example.com"}'
+
 curl -s -X PUT "$BASE/api/v1/eci/runtime-credentials" \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: $ECI_API_KEY" \
@@ -739,17 +744,19 @@ Mock 下 `resource=ECI_OPENAPI` 的 test 期望 **400**。真云测 ECI 须 `eci
 
 ### 5.5 云资源运行配置 — **已实现**
 
-以下非密钥配置接口均需 `X-Api-Key`。请求体为「配置键 → 字符串值」Map；布尔和数字也传文本。响应返回 `network`、`oss`、`advanced` 三组字段及 `source`。优先级：数据库覆盖 > 环境变量 > 集中默认值。`DELETE` 删除该组数据库覆盖后重新解析，不修改环境变量。
+以下非密钥配置接口均需 `X-Api-Key`。请求体为「配置键 → 字符串值」Map；布尔和数字也传文本。响应返回 `network`、`oss`、`advanced`、`autodl` 四组字段及 `source`。优先级：数据库覆盖 > 环境变量 > 集中默认值。`DELETE` 删除该组数据库覆盖后重新解析，不修改环境变量。
 
 | 方法 | 路径 | 行为 |
 |---|---|---|
-| `GET` | `/api/v1/eci/runtime-config` | 读取三类配置的最终值、来源和校验元数据 |
+| `GET` | `/api/v1/eci/runtime-config` | 读取四类配置的最终值、来源和校验元数据 |
 | `PUT` | `/api/v1/eci/runtime-config/network` | 保存网络分类 |
 | `PUT` | `/api/v1/eci/runtime-config/oss` | 保存 OSS 分类 |
 | `PUT` | `/api/v1/eci/runtime-config/advanced` | 保存高级分类 |
+| `PUT` | `/api/v1/eci/runtime-config/autodl` | 保存 AutoDL API 地址并立即用于后续调用 |
 | `DELETE` | `/api/v1/eci/runtime-config/network` | 恢复网络分类环境/默认值 |
 | `DELETE` | `/api/v1/eci/runtime-config/oss` | 恢复 OSS 分类环境/默认值 |
 | `DELETE` | `/api/v1/eci/runtime-config/advanced` | 恢复高级分类环境/默认值 |
+| `DELETE` | `/api/v1/eci/runtime-config/autodl` | 恢复 AutoDL 地址环境/默认值 |
 
 响应结构（下例仅展示字段形状，实际返回完整字段）：
 
@@ -764,7 +771,8 @@ Mock 下 `resource=ECI_OPENAPI` 的 test 期望 **400**。真云测 ECI 须 `eci
       "fields": [{"key": "ECI_REGION_ID", "value": "cn-hangzhou", "source": "default", "valueType": "TEXT"}]
     },
     "oss": {"id": "oss", "label": "OSS", "fields": []},
-    "advanced": {"id": "advanced", "label": "高级", "fields": []}
+    "advanced": {"id": "advanced", "label": "高级", "fields": []},
+    "autodl": {"id": "autodl", "label": "AutoDL", "fields": [{"key": "ECI_AUTODL_BASE_URL", "value": "https://autodl-private.example.com", "source": "database", "valueType": "URL"}]}
   }
 }
 ```
@@ -778,6 +786,7 @@ Mock 下 `resource=ECI_OPENAPI` 的 test 期望 **400**。真云测 ECI 须 `eci
 | network | `ECI_REGION_ID`, `ECI_VPC_ID`, `ECI_VSWITCH_ID`, `ECI_SECURITY_GROUP_ID` |
 | oss | `ECI_OSS_ENABLED`, `ECI_OSS_ENDPOINT`, `ECI_OSS_REGION`, `ECI_OSS_BUCKET`, `ECI_OSS_PATH_STYLE_ACCESS`, `ECI_OSS_PRESIGN_EXPIRATION_MINUTES` |
 | advanced | `ECI_DEFAULT_IMAGE`, `ECI_DEFAULT_SHM_SIZE`, `ECI_CREATE_TIMEOUT_SEC`, `ECI_FAILURE_LOG_TAIL_LINES`, `ECI_FAILURE_LOG_GRACE_SEC` |
+| autodl | `ECI_AUTODL_BASE_URL` |
 
 集中默认值中默认镜像为空、创建超时为 `1800` 秒。所有字段的默认值和校验规则见 [设计与使用说明](./设计与使用说明.md) §4.5。非法值返回 400 字段错误，不保存也不替换运行时快照；配置只影响后续新任务/操作；任务启动参数和预签名 URL 使用提交时解析值，但终态产物证据检查使用当前 OSS 客户端与 Bucket。活动任务期间切换 OSS Bucket 可能导致旧任务产物校验失败，应视为当前限制。
 
@@ -886,7 +895,7 @@ curl -s -X DELETE "$BASE/api/v1/eci/instances/<INSTANCE_ID>" \
 | `maxRuntimeSec` 超时强制删 | 后台 | **已实现** |
 | Mock 时间触发终态自动删 | `mock-auto-complete-sec` | **已实现** |
 | 当前凭据 GET/PUT | `/api/v1/eci/runtime-credentials` | **已实现**（每 resource 一把当前凭据；`AUTODL` 为单 Token） |
-| 云资源运行配置 GET/PUT/DELETE | `/api/v1/eci/runtime-config` | **已实现**（network / oss / advanced 三类非密钥配置） |
+| 云资源运行配置 GET/PUT/DELETE | `/api/v1/eci/runtime-config` | **已实现**（network / oss / advanced / autodl 非密钥配置） |
 | 测通草稿或当前凭据 | `POST /runtime-credentials/test` | **已实现**（CI 不连真云） |
 | HTTP Api-Key 配置鉴权 | `eci.api-key` / `ECI_API_KEY` + `X-Api-Key` | **已实现** |
 | 8081 多钥目录 / 按 id 选钥 | — | 由主后端 8080 提供，8081 只保存当前钥 |

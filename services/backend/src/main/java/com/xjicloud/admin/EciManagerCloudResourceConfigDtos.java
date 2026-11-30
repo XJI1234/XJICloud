@@ -14,8 +14,16 @@ public final class EciManagerCloudResourceConfigDtos {
     public record CloudResourceConfigView(
             CloudResourceConfigSection network,
             CloudResourceConfigSection oss,
-            CloudResourceConfigSection advanced
+            CloudResourceConfigSection advanced,
+            CloudResourceConfigSection autodl
     ) {
+        public CloudResourceConfigView(
+                CloudResourceConfigSection network,
+                CloudResourceConfigSection oss,
+                CloudResourceConfigSection advanced
+        ) {
+            this(network, oss, advanced, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

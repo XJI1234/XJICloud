@@ -105,10 +105,12 @@ curl -X POST "$ECI_MANAGER_URL/api/v1/eci/tasks" \
 | `PUT` | `/api/v1/eci/runtime-credentials` | 设置/切换对应云服务凭据 |
 | `POST` | `/api/v1/eci/runtime-credentials/test` | 只读测通凭据 |
 | `GET` | `/api/v1/eci/runtime-config` | 查询云资源运行配置 |
-| `PUT` | `/api/v1/eci/runtime-config/network`、`/oss`、`/advanced` | 更新运行配置 |
-| `DELETE` | `/api/v1/eci/runtime-config/network`、`/oss`、`/advanced` | 清除对应运行配置 |
+| `PUT` | `/api/v1/eci/runtime-config/network`、`/oss`、`/advanced`、`/autodl` | 更新运行配置；`/autodl` 保存后立即用于后续 provider/测通 |
+| `DELETE` | `/api/v1/eci/runtime-config/network`、`/oss`、`/advanced`、`/autodl` | 清除对应运行配置 |
 
 生产运行时凭据 API 仅应由受信任管理端/运维调用，不能暴露给普通用户。请求字段、`resource` 枚举、加密存储及轮换限制见 [云访问密钥管理说明](../eci-manager/docs/云访问密钥管理说明.md) 和 API 文档 §5。Aliyun 成对 AK 使用 `STATIC_AK`；AutoDL 使用其 Token。`.env` 仅作为启动初始化种子，不应作为运行时唯一密钥管理手段。
+
+8080 为管理端提供独立 AutoDL 边界：`GET/PUT /api/v1/admin/autodl/connection` 管理 8081 运行时地址；`GET/POST /api/v1/admin/autodl/tokens` 管理独立 Token 目录；`PUT/DELETE /api/v1/admin/autodl/tokens/{id}` 改名或删除非当前项；`POST .../{id}/select` 和 `.../{id}/test` 分别热更新当前 Token、测通已保存 Token。完整 Token 只写入 8080 独立表和 8081 当前凭据，列表只返回脱敏值；TrainingJob 不保存 Token 快照。
 
 ## 5. 重要设计决策
 
@@ -123,9 +125,9 @@ curl -X POST "$ECI_MANAGER_URL/api/v1/eci/tasks" \
 
 ## 6. 配置、部署与操作边界
 
-- backend 的 provider 默认资源配置见 `services/backend/src/main/resources/application.yml` 及 `TrainingCloudDefaults` 配置绑定；AutoDL Token 通过 eci-manager 运行时凭据管理。
+- backend 的 provider 默认资源配置见 `services/backend/src/main/resources/application.yml` 及 `TrainingCloudDefaults` 配置绑定；AutoDL Token 目录由 8080 管理，选用后热更新到 eci-manager 当前凭据。
 - eci-manager 的监听、Mock、HTTP Api-Key、Aliyun 配置和初始凭据方式见 `eci-manager/src/main/resources/application.yml`、[设计与使用说明](../eci-manager/docs/设计与使用说明.md) 与 [密钥管理说明](../eci-manager/docs/云访问密钥管理说明.md)。
-- 数据集训练 schema 变更的生产前置 migration：`services/backend/db/migration/V20261124_01__training_provider.sql`。部署人员必须按 [Deploy.md](./Deploy.md) 的数据库流程执行；不要假定 `ddl-auto` 会替代迁移。
+- 数据集训练 schema 变更的生产前置 migration：`services/backend/db/migration/V20261124_01__training_provider.sql`；AutoDL Token 表迁移为 `services/backend/db/migration/V20261130_01__autodl_token.sql`。部署人员必须按 [Deploy.md](./Deploy.md) 的数据库流程执行；不要假定 `ddl-auto` 会替代迁移。
 - 真云操作前应先完成凭据配置与只读测通，再由授权人员确认目标环境、资源规格、费用上限、清理责任与回滚办法。本文不授权执行这些操作。
 - 当前未核实 AutoDL 目标私有云部署列表是否总含部署名及分页字段语义。该假设确认前，不应把本地对账测试等同于对目标云的可靠性证明。
 

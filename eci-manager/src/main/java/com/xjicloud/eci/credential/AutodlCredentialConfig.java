@@ -13,6 +13,6 @@ public class AutodlCredentialConfig {
 
     @Bean
     public AutodlCredentialProbe autodlCredentialProbe(AutodlProperties properties, ObjectMapper objectMapper) {
-        return new HttpAutodlCredentialProbe(properties.getBaseUrl(), objectMapper);
+        return new HttpAutodlCredentialProbe(properties::getBaseUrl, objectMapper);
     }
 }

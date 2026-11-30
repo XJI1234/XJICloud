@@ -37,13 +37,18 @@ public class AutodlDeploymentProvider implements EciProvider {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
-    private final String baseUrl;
+    private final Supplier<String> baseUrlSupplier;
     private final Supplier<String> tokenSupplier;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
     public AutodlDeploymentProvider(String baseUrl, Supplier<String> tokenSupplier, ObjectMapper objectMapper) {
-        this.baseUrl = baseUrl == null ? "" : baseUrl.trim();
+        this(() -> baseUrl, tokenSupplier, objectMapper);
+    }
+
+    public AutodlDeploymentProvider(
+            Supplier<String> baseUrlSupplier, Supplier<String> tokenSupplier, ObjectMapper objectMapper) {
+        this.baseUrlSupplier = baseUrlSupplier == null ? () -> "" : baseUrlSupplier;
         this.tokenSupplier = tokenSupplier == null ? () -> "" : tokenSupplier;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
@@ -258,6 +263,8 @@ public class AutodlDeploymentProvider implements EciProvider {
         if (token == null || token.isBlank()) {
             throw rejected("AutoDL Token 未配置（PUT /runtime-credentials resource=AUTODL）");
         }
+        String configuredBaseUrl = baseUrlSupplier.get();
+        String baseUrl = configuredBaseUrl == null ? "" : configuredBaseUrl.trim();
         if (baseUrl.isEmpty()) {
             throw rejected("AutoDL 服务地址未配置（eci.autodl.base-url / ECI_AUTODL_BASE_URL）");
         }

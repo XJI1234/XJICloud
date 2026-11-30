@@ -402,3 +402,79 @@ export function resetCloudResourceConfigSection(section: CloudResourceConfigSect
     method: 'DELETE',
   })
 }
+
+export interface AutoDlConnectionResponse {
+  baseUrl: string
+}
+
+export interface AutoDlTokenResponse {
+  id: string
+  name: string
+  tokenHint: string
+  current: boolean
+  updatedAt: string
+}
+
+export interface AutoDlTokenListResponse {
+  currentId: string | null
+  items: AutoDlTokenResponse[]
+}
+
+export interface AutoDlTokenTestResponse {
+  ok: boolean
+  tokenHint: string
+  detail: string
+}
+
+/** 读取 8081 当前生效的 AutoDL Cloud Connection。 */
+export function fetchAutoDlConnection() {
+  return adminRequest<AutoDlConnectionResponse>('/api/v1/admin/autodl/connection')
+}
+
+/** 保存 AutoDL Cloud Connection 并立即热更新 8081。 */
+export function saveAutoDlConnection(baseUrl: string) {
+  return adminRequest<AutoDlConnectionResponse>('/api/v1/admin/autodl/connection', {
+    method: 'PUT',
+    body: JSON.stringify({ baseUrl }),
+  })
+}
+
+/** 读取 AutoDL 独立 Token 列表。 */
+export function fetchAutoDlTokens() {
+  return adminRequest<AutoDlTokenListResponse>('/api/v1/admin/autodl/tokens')
+}
+
+/** 新增 AutoDL Token，不自动选用。 */
+export function createAutoDlToken(payload: { name: string; token: string }) {
+  return adminRequest<AutoDlTokenResponse>('/api/v1/admin/autodl/tokens', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅修改 AutoDL Token 名称。 */
+export function renameAutoDlToken(id: string, name: string) {
+  return adminRequest<AutoDlTokenResponse>(`/api/v1/admin/autodl/tokens/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+/** 选用 AutoDL Token 并热更新 8081。 */
+export function selectAutoDlToken(id: string) {
+  return adminRequest<AutoDlTokenResponse>(`/api/v1/admin/autodl/tokens/${id}/select`, {
+    method: 'POST',
+  })
+}
+
+/** 使用已保存 Token 测通 AutoDL。 */
+export function testSavedAutoDlToken(id: string) {
+  return adminRequest<AutoDlTokenTestResponse>(`/api/v1/admin/autodl/tokens/${id}/test`, {
+    method: 'POST',
+  })
+}
+
+/** 删除非当前 AutoDL Token。 */
+export function deleteAutoDlToken(id: string) {
+  return adminRequest<void>(`/api/v1/admin/autodl/tokens/${id}`, { method: 'DELETE' })
+}
