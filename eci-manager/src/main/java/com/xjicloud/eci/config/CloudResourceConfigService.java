@@ -292,7 +292,7 @@ public class CloudResourceConfigService {
         return new AutodlResolved("", SOURCE_DEFAULT);
     }
 
-    /** 空地址表示保持未配置；非空值必须是带协议和主机名的 URL。 */
+    /** 空地址表示保持未配置；非空值必须是带 HTTP(S) 协议和主机名的 URL。 */
     private static String normalizeAutodlBaseUrl(String raw) {
         String value = raw == null ? "" : raw.trim();
         if (value.isEmpty()) {
@@ -304,7 +304,9 @@ public class CloudResourceConfigService {
         } catch (IllegalArgumentException ex) {
             throw new BusinessException("AutoDL API 地址：请输入有效的 URL");
         }
-        if (uri.getScheme() == null || uri.getScheme().isBlank()
+        String scheme = uri.getScheme();
+        if (scheme == null || scheme.isBlank()
+                || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
                 || uri.getHost() == null || uri.getHost().isBlank()) {
             throw new BusinessException("AutoDL API 地址：请输入有效的 URL");
         }
