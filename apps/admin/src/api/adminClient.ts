@@ -48,8 +48,39 @@ export interface DashboardResponse {
   failedJobs: number
 }
 
+export interface OssSyncStatus {
+  ok: boolean
+  configSynced: boolean
+  credentialSynced: boolean
+  message: string
+}
+
 export interface OssConfigResponse {
   config: Record<string, string>
+  sync?: OssSyncStatus | null
+}
+
+export interface OssAccessCredentialResponse {
+  id: string
+  name: string
+  accessKeyHint: string
+  current: boolean
+  updatedAt: string
+}
+
+export interface OssAccessCredentialListResponse {
+  currentId: string | null
+  items: OssAccessCredentialResponse[]
+}
+
+export interface OssAccessCredentialSelectResponse extends OssAccessCredentialResponse {
+  sync: OssSyncStatus
+}
+
+export interface OssAccessCredentialTestResponse {
+  ok: boolean
+  accessKeyHint: string
+  detail: string
 }
 
 export interface WorkerResponse {
@@ -158,6 +189,52 @@ export function updateOssConfig(config: Record<string, string>) {
 
 export function testOssConnection() {
   return adminRequest<void>('/api/v1/admin/oss/test', { method: 'POST' })
+}
+
+/** 读取 OSS 专属凭据列表。 */
+export function fetchOssAccessCredentials() {
+  return adminRequest<OssAccessCredentialListResponse>('/api/v1/admin/oss/access-keys')
+}
+
+/** 新增 OSS 凭据，不自动选用。 */
+export function createOssAccessCredential(payload: {
+  name: string
+  accessKeyId: string
+  accessKeySecret: string
+}) {
+  return adminRequest<OssAccessCredentialResponse>('/api/v1/admin/oss/access-keys', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅修改 OSS 凭据名称。 */
+export function renameOssAccessCredential(id: string, name: string) {
+  return adminRequest<OssAccessCredentialResponse>(`/api/v1/admin/oss/access-keys/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+/** 删除非当前 OSS 凭据。 */
+export function deleteOssAccessCredential(id: string) {
+  return adminRequest<void>(`/api/v1/admin/oss/access-keys/${id}`, { method: 'DELETE' })
+}
+
+/** 选用 OSS 凭据并返回 8081 同步结果。 */
+export function selectOssAccessCredential(id: string) {
+  return adminRequest<OssAccessCredentialSelectResponse>(
+    `/api/v1/admin/oss/access-keys/${id}/select`,
+    { method: 'POST' },
+  )
+}
+
+/** 使用已保存凭据测试 8080 公网 OSS 路径。 */
+export function testSavedOssAccessCredential(id: string) {
+  return adminRequest<OssAccessCredentialTestResponse>(
+    `/api/v1/admin/oss/access-keys/${id}/test`,
+    { method: 'POST' },
+  )
 }
 
 export function fetchWorkers() {

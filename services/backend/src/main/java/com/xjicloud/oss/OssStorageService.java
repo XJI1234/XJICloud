@@ -1,5 +1,8 @@
 package com.xjicloud.oss;
 
+import com.xjicloud.admin.CloudAccessKey;
+import com.xjicloud.admin.CloudAccessKeyRepository;
+import com.xjicloud.admin.OssAccessCredentialService;
 import com.xjicloud.config.OssProperties;
 import com.xjicloud.config.SystemConfig;
 import com.xjicloud.config.SystemConfigRepository;
@@ -47,13 +50,19 @@ public class OssStorageService {
 
     private final OssProperties defaults;
     private final SystemConfigRepository systemConfigRepository;
+    private final CloudAccessKeyRepository cloudAccessKeyRepository;
     private volatile OssRuntimeConfig runtimeConfig;
     private volatile S3Client s3Client;
     private volatile S3Presigner s3Presigner;
 
-    public OssStorageService(OssProperties defaults, SystemConfigRepository systemConfigRepository) {
+    public OssStorageService(
+            OssProperties defaults,
+            SystemConfigRepository systemConfigRepository,
+            CloudAccessKeyRepository cloudAccessKeyRepository
+    ) {
         this.defaults = defaults;
         this.systemConfigRepository = systemConfigRepository;
+        this.cloudAccessKeyRepository = cloudAccessKeyRepository;
     }
 
     @PostConstruct
@@ -62,45 +71,81 @@ public class OssStorageService {
     }
 
     public synchronized void reloadClients() {
-        this.runtimeConfig = loadRuntimeConfig();
-        closeClients();
-        String sdkEndpoint = normalizeEndpointForSdk(runtimeConfig.endpoint());
+        installRuntime(buildRuntime(loadRuntimeConfig()));
+    }
+
+    /** 使用当前 endpoint/bucket 等设置热切换到指定 Key，不修改 SystemConfig。 */
+    public synchronized void applyCredential(String accessKey, String secretKey) {
+        OssRuntimeConfig current = runtimeConfig == null ? loadRuntimeConfig() : runtimeConfig;
+        OssRuntimeConfig next = new OssRuntimeConfig(
+                current.endpoint(),
+                current.region(),
+                current.bucket(),
+                accessKey,
+                secretKey,
+                current.pathStyleAccess(),
+                current.presignExpirationMinutes()
+        );
+        installRuntime(buildRuntime(next));
+    }
+
+    /** 先构建完整候选客户端，成功后再替换当前引用，失败时保留旧客户端。 */
+    private RuntimeClients buildRuntime(OssRuntimeConfig config) {
+        String sdkEndpoint = normalizeEndpointForSdk(config.endpoint());
         String sdkHost = extractHostFromEndpoint(sdkEndpoint);
         if (sdkHost == null || sdkHost.isBlank()) {
-            throw new IllegalStateException("OSS endpoint 无效: " + runtimeConfig.endpoint());
+            throw new IllegalStateException("OSS endpoint 无效: " + config.endpoint());
         }
-        Region sdkRegion = resolveSdkRegion(sdkEndpoint, runtimeConfig.region());
-        boolean pathStyleForSdk = resolvePathStyleForSdk(sdkEndpoint, runtimeConfig.pathStyleAccess());
+        Region sdkRegion = resolveSdkRegion(sdkEndpoint, config.region());
+        boolean pathStyleForSdk = resolvePathStyleForSdk(sdkEndpoint, config.pathStyleAccess());
         log.info("OSS S3 client: endpoint={}, region={}, bucket={}, pathStyle={}",
-                sdkEndpoint, sdkRegion, runtimeConfig.bucket(), pathStyleForSdk);
-        AwsBasicCredentials credentials = AwsBasicCredentials.create(
-                runtimeConfig.accessKey(),
-                runtimeConfig.secretKey()
-        );
+                sdkEndpoint, sdkRegion, config.bucket(), pathStyleForSdk);
+        AwsBasicCredentials credentials = AwsBasicCredentials.create(config.accessKey(), config.secretKey());
         // 阿里云 OSS + AWS SDK：须关闭 chunked encoding，见官方兼容文档
         S3Configuration s3Configuration = S3Configuration.builder()
                 .pathStyleAccessEnabled(pathStyleForSdk)
                 .chunkedEncodingEnabled(false)
                 .build();
-        this.s3Client = S3Client.builder()
+        S3Client nextClient = S3Client.builder()
                 .endpointOverride(URI.create(sdkEndpoint))
                 .region(sdkRegion)
                 .credentialsProvider(StaticCredentialsProvider.create(credentials))
                 .serviceConfiguration(s3Configuration)
                 .build();
-        this.s3Presigner = S3Presigner.builder()
-                .endpointOverride(URI.create(sdkEndpoint))
-                .region(sdkRegion)
-                .credentialsProvider(StaticCredentialsProvider.create(credentials))
-                .serviceConfiguration(s3Configuration)
-                .build();
+        try {
+            S3Presigner nextPresigner = S3Presigner.builder()
+                    .endpointOverride(URI.create(sdkEndpoint))
+                    .region(sdkRegion)
+                    .credentialsProvider(StaticCredentialsProvider.create(credentials))
+                    .serviceConfiguration(s3Configuration)
+                    .build();
+            return new RuntimeClients(config, nextClient, nextPresigner);
+        } catch (RuntimeException ex) {
+            nextClient.close();
+            throw ex;
+        }
     }
 
-    public OssRuntimeConfig getRuntimeConfig() {
+    /** 原子替换运行时配置和客户端，并在替换后关闭旧客户端。 */
+    private synchronized void installRuntime(RuntimeClients next) {
+        S3Client oldClient = s3Client;
+        S3Presigner oldPresigner = s3Presigner;
+        runtimeConfig = next.config();
+        s3Client = next.client();
+        s3Presigner = next.presigner();
+        if (oldPresigner != null) {
+            oldPresigner.close();
+        }
+        if (oldClient != null) {
+            oldClient.close();
+        }
+    }
+
+    public synchronized OssRuntimeConfig getRuntimeConfig() {
         return runtimeConfig;
     }
 
-    public Map<String, String> getPublicConfig() {
+    public synchronized Map<String, String> getPublicConfig() {
         Map<String, String> map = new HashMap<>();
         map.put("endpoint", runtimeConfig.endpoint());
         map.put("region", runtimeConfig.region());
@@ -132,39 +177,59 @@ public class OssStorageService {
         reloadClients();
     }
 
+    /** 使用当前选用凭据测试公网路径。 */
     public void testConnection() {
-        if (isMaskedCredential(runtimeConfig.accessKey())) {
+        testConnection(runtimeConfig.accessKey(), runtimeConfig.secretKey());
+    }
+
+    /** 使用指定凭据测试当前公网 endpoint/bucket，不改变正在使用的客户端。 */
+    public void testConnection(String accessKey, String secretKey) {
+        if (isMaskedCredential(accessKey)) {
             throw new IllegalStateException(
                     "OSS Access Key 无效（可能曾被脱敏值覆盖）。请重新输入完整的 Access Key 和 Secret Key 后点击保存。"
             );
         }
-        String sdkEndpoint = normalizeEndpointForSdk(runtimeConfig.endpoint());
-        boolean pathStyleForSdk = resolvePathStyleForSdk(sdkEndpoint, runtimeConfig.pathStyleAccess());
+        OssRuntimeConfig current = runtimeConfig == null ? loadRuntimeConfig() : runtimeConfig;
+        OssRuntimeConfig testConfig = new OssRuntimeConfig(
+                current.endpoint(),
+                current.region(),
+                current.bucket(),
+                accessKey,
+                secretKey,
+                current.pathStyleAccess(),
+                current.presignExpirationMinutes()
+        );
+        RuntimeClients clients = buildRuntime(testConfig);
         try {
-            s3Client.listObjectsV2(ListObjectsV2Request.builder()
-                    .bucket(runtimeConfig.bucket())
+            clients.client().listObjectsV2(ListObjectsV2Request.builder()
+                    .bucket(testConfig.bucket())
                     .maxKeys(1)
                     .build());
         } catch (S3Exception ex) {
             if (ex.statusCode() == 403) {
                 throw new IllegalStateException(
                         "OSS 鉴权失败（403）。请确认 Access Key / Secret Key 为 RAM 用户的完整明文，并重新保存。"
-                        + " 若 Secret Key 留空则不会更新，需同时填写两项。详情: " + ex.awsErrorDetails().errorMessage(),
+                        + " 详情: " + ex.awsErrorDetails().errorMessage(),
                         ex
                 );
             }
             throw ex;
         } catch (SdkClientException ex) {
-            String hostHint = resolveRequestHost(runtimeConfig.bucket(), sdkEndpoint, pathStyleForSdk);
+            String sdkEndpoint = normalizeEndpointForSdk(testConfig.endpoint());
+            boolean pathStyleForSdk = resolvePathStyleForSdk(sdkEndpoint, testConfig.pathStyleAccess());
+            String hostHint = resolveRequestHost(testConfig.bucket(), sdkEndpoint, pathStyleForSdk);
             Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
             throw new IllegalStateException(
                     "OSS 连接失败，请检查 endpoint/密钥及服务器 DNS。请求主机: " + hostHint + "，原因: " + cause.getMessage(),
                     ex
             );
+        } finally {
+            clients.presigner().close();
+            clients.client().close();
         }
     }
 
-    public String presignPutUrl(String ossKey, String contentType) {
+    public synchronized String presignPutUrl(String ossKey, String contentType) {
         PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                 .bucket(runtimeConfig.bucket())
                 .key(ossKey)
@@ -178,7 +243,7 @@ public class OssStorageService {
         return presigned.url().toString();
     }
 
-    public String presignGetUrl(String ossKey) {
+    public synchronized String presignGetUrl(String ossKey) {
         GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
                 .signatureDuration(Duration.ofMinutes(runtimeConfig.presignExpirationMinutes()))
                 .getObjectRequest(builder -> builder.bucket(runtimeConfig.bucket()).key(ossKey))
@@ -223,15 +288,38 @@ public class OssStorageService {
     }
 
     private OssRuntimeConfig loadRuntimeConfig() {
+        CredentialPair current = currentOssCredential();
         return new OssRuntimeConfig(
                 getConfigValue(KEY_ENDPOINT, defaults.endpoint()),
                 getConfigValue(KEY_REGION, defaults.region()),
                 getConfigValue(KEY_BUCKET, defaults.bucket()),
-                getConfigValue(KEY_ACCESS_KEY, defaults.accessKey()),
-                getConfigValue(KEY_SECRET_KEY, defaults.secretKey()),
+                current == null ? getConfigValue(KEY_ACCESS_KEY, defaults.accessKey()) : current.accessKey(),
+                current == null ? getConfigValue(KEY_SECRET_KEY, defaults.secretKey()) : current.secretKey(),
                 Boolean.parseBoolean(getConfigValue(KEY_PATH_STYLE, String.valueOf(defaults.pathStyleAccess()))),
                 defaults.presignExpirationMinutes()
         );
+    }
+
+    /** 解析当前 OSS Access Credential；缺失或不完整时回退旧 platform SystemConfig。 */
+    private CredentialPair currentOssCredential() {
+        String rawId = systemConfigRepository.findById(OssAccessCredentialService.OSS_CURRENT_CONFIG_KEY)
+                .map(SystemConfig::getConfigValue)
+                .map(String::trim)
+                .orElse("");
+        if (rawId.isBlank()) {
+            return null;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(rawId);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+        return cloudAccessKeyRepository.findById(id)
+                .filter(CloudAccessKey::isBoundToOss)
+                .filter(key -> hasCredential(key.getAccessKeyId()) && hasCredential(key.getSecret()))
+                .map(key -> new CredentialPair(key.getAccessKeyId(), key.getSecret()))
+                .orElse(null);
     }
 
     private String getConfigValue(String key, String fallback) {
@@ -250,15 +338,6 @@ public class OssStorageService {
         config.setConfigValue(value.trim());
         config.setUpdatedAt(java.time.Instant.now());
         systemConfigRepository.save(config);
-    }
-
-    private void closeClients() {
-        if (s3Presigner != null) {
-            s3Presigner.close();
-        }
-        if (s3Client != null) {
-            s3Client.close();
-        }
     }
 
     private String mask(String value) {
@@ -346,5 +425,13 @@ public class OssStorageService {
             return Region.of(configuredRegion.trim());
         }
         return Region.US_EAST_1;
+    }
+
+    /** 候选客户端和对应运行时配置，用于先构建后替换。 */
+    private record RuntimeClients(OssRuntimeConfig config, S3Client client, S3Presigner presigner) {
+    }
+
+    /** 当前 OSS Key/Secret 对，仅用于构建客户端。 */
+    private record CredentialPair(String accessKey, String secretKey) {
     }
 }

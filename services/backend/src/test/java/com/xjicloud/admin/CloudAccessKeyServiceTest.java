@@ -329,26 +329,42 @@ class CloudAccessKeyServiceTest {
     }
 
     @Test
-    void migrationBindsLegacyKeysAndSplitsValidCurrentId() {
+    void migrationSplitsLegacyCommonKeyAndMigratesCurrentIds() {
         UUID id = UUID.randomUUID();
         CloudAccessKey row = newEntity("real", FAKE_AK, FAKE_SK);
         row.setId(id);
         SystemConfig legacy = config(CloudAccessKeyService.LEGACY_CURRENT_CONFIG_KEY, id);
+        SystemConfig currentEci = config("cloud.current-access-key-id.ECI_OPENAPI", id);
         when(repository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(row));
         when(repository.existsById(id)).thenReturn(true);
+        when(repository.save(any(CloudAccessKey.class))).thenAnswer(invocation -> {
+            CloudAccessKey key = invocation.getArgument(0);
+            if (key.getId() == null) {
+                key.setId(UUID.randomUUID());
+            }
+            return key;
+        });
         when(systemConfigRepository.findById(CloudAccessKeyService.LEGACY_CURRENT_CONFIG_KEY))
                 .thenReturn(Optional.of(legacy));
+        when(systemConfigRepository.findById("cloud.current-access-key-id.ECI_OPENAPI"))
+                .thenReturn(Optional.of(currentEci));
 
         new CloudAccessKeyResourceMigration(repository, systemConfigRepository).run(null);
 
-        assertEquals(EnumSet.allOf(CloudResource.class), row.getResources());
-        verify(repository).saveAll(List.of(row));
+        assertEquals(EnumSet.of(CloudResource.OSS), row.getResources());
+        ArgumentCaptor<CloudAccessKey> savedKeys = ArgumentCaptor.forClass(CloudAccessKey.class);
+        verify(repository, times(2)).save(savedKeys.capture());
+        CloudAccessKey eci = savedKeys.getAllValues().stream()
+                .filter(key -> !key.getId().equals(id))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(EnumSet.of(CloudResource.ECI_OPENAPI), eci.getResources());
         ArgumentCaptor<SystemConfig> migrated = ArgumentCaptor.forClass(SystemConfig.class);
-        verify(systemConfigRepository, times(2)).save(migrated.capture());
-        assertEquals(
-                List.of("cloud.current-access-key-id.ECI_OPENAPI", "cloud.current-access-key-id.OSS"),
-                migrated.getAllValues().stream().map(SystemConfig::getConfigKey).toList()
-        );
+        verify(systemConfigRepository, times(3)).save(migrated.capture());
+        assertTrue(migrated.getAllValues().stream().anyMatch(config ->
+                "cloud.current-access-key-id.ECI_OPENAPI".equals(config.getConfigKey())
+                        && eci.getId().toString().equals(config.getConfigValue())
+        ));
         verify(systemConfigRepository).delete(legacy);
     }
 
