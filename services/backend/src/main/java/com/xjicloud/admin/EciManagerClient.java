@@ -126,15 +126,35 @@ public class EciManagerClient {
 
     /** 从运行时配置读取 AutoDL API 地址。 */
     public AutoDlConnectionResponse getAutodlConnection() {
-        return toAutodlConnection(getCloudResourceConfig());
+        AutodlConnectionDetails details = getAutodlConnectionDetails();
+        return new AutoDlConnectionResponse(details.baseUrl());
+    }
+
+    /** 从运行时配置读取 AutoDL 地址及其来源，供诊断展示。 */
+    public AutodlConnectionDetails getAutodlConnectionDetails() {
+        return toAutodlConnectionDetails(getCloudResourceConfig());
+    }
+
+    /** 检查 8081 actuator 健康端点是否返回 2xx。 */
+    public boolean isHealthy() {
+        try {
+            restClient.get()
+                    .uri("/actuator/health")
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     /** 保存 AutoDL API 地址并通过 8081 运行时配置立即生效。 */
     public AutoDlConnectionResponse saveAutodlConnection(String baseUrl) {
-        return toAutodlConnection(saveCloudResourceConfigSection(
+        AutodlConnectionDetails details = toAutodlConnectionDetails(saveCloudResourceConfigSection(
                 "autodl",
                 Map.of("ECI_AUTODL_BASE_URL", baseUrl == null ? "" : baseUrl.trim())
         ));
+        return new AutoDlConnectionResponse(details.baseUrl());
     }
 
     /** 将选用 Token 推送到 8081 当前 AutoDL 凭据。 */
@@ -185,14 +205,16 @@ public class EciManagerClient {
         }
     }
 
-    /** 从完整运行时配置视图中取出 AutoDL 地址。 */
-    private AutoDlConnectionResponse toAutodlConnection(CloudResourceConfigView view) {
+    /** 从完整运行时配置视图中取出 AutoDL 地址及其来源。 */
+    private AutodlConnectionDetails toAutodlConnectionDetails(CloudResourceConfigView view) {
         if (view == null || view.autodl() == null || view.autodl().fields() == null) {
             throw new BusinessException("eci-manager 返回的 AutoDL 配置不完整", HttpStatus.BAD_GATEWAY);
         }
         for (EciManagerCloudResourceConfigDtos.CloudResourceConfigField field : view.autodl().fields()) {
             if ("ECI_AUTODL_BASE_URL".equals(field.key())) {
-                return new AutoDlConnectionResponse(field.value() == null ? "" : field.value());
+                String baseUrl = field.value() == null ? "" : field.value();
+                String source = field.source() == null || field.source().isBlank() ? "missing" : field.source();
+                return new AutodlConnectionDetails(baseUrl, source);
             }
         }
         throw new BusinessException("eci-manager 返回的 AutoDL 配置缺少 API 地址", HttpStatus.BAD_GATEWAY);
@@ -390,7 +412,12 @@ public class EciManagerClient {
     private record EciEnvelope(boolean success, String message, JsonNode data) {
     }
 
+    /** 测通结果只保留状态和已脱敏详情。 */
     public record TestResult(boolean ok, String detail) {
+    }
+
+    /** 8081 当前 AutoDL 地址及其来源。 */
+    public record AutodlConnectionDetails(String baseUrl, String source) {
     }
 }
 

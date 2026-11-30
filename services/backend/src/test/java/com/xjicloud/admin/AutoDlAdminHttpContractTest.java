@@ -18,6 +18,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -32,15 +33,21 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 /**
- * 8080 AutoDL 管理边界验收：401/403、连接热保存、Token 持久化 CRUD、脱敏与当前项保护。
+ * 8080 AutoDL 管理边界验收：401/403、连接保存、Token CRUD、Task Defaults 与诊断脱敏。
  * 8081 使用本机假服务，CI 不连真云或真实 eci-manager。
  */
+@ActiveProfiles("autodl-task-defaults")
+@TestPropertySource(properties = {
+        "training.clouds.autodl.gpu-name-set=RTX 4090"
+})
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:autodl-admin-http;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -50,7 +57,7 @@ import org.springframework.test.web.servlet.MvcResult;
         "xjicloud.oss.region=us-east-1",
         "xjicloud.oss.bucket=autodl-admin-test",
         "xjicloud.oss.access-key=test-only",
-        "xjicloud.oss.secret-key=test-only"
+        "xjicloud.oss.secret-key=oss-secret-must-not-leak"
 })
 @AutoConfigureMockMvc
 @Import(CloudAccessKeyControllerAuthTest.TestSecurityConfig.class)
@@ -58,6 +65,11 @@ class AutoDlAdminHttpContractTest {
 
     private static final String CONNECTION_PATH = "/api/v1/admin/autodl/connection";
     private static final String TOKENS_PATH = "/api/v1/admin/autodl/tokens";
+    private static final String TASK_DEFAULTS_PATH = "/api/v1/admin/autodl/task-defaults";
+    private static final String DIAGNOSTICS_PATH = "/api/v1/admin/autodl/diagnostics";
+    private static final String TASK_DEFAULTS_DB_KEY = "training.clouds.autodl.image-uuid";
+    private static final String OSS_SECRET = "oss-secret-must-not-leak";
+    private static final String RAW_CLOUD_RESPONSE = "raw-autodl-response-must-not-leak";
     private static final FakeEciManagerServer ECI_MANAGER = startEciManager();
 
     @DynamicPropertySource
@@ -78,20 +90,23 @@ class AutoDlAdminHttpContractTest {
     @MockBean
     private RedisQueueService redisQueueService;
 
-    /** 每个测试恢复假 8081 的初始连接地址，避免测试间状态泄漏。 */
+    /** 每个测试恢复假 8081 和数据库覆盖值，避免测试间状态泄漏。 */
     @BeforeEach
     void resetFakeEciManager() {
         ECI_MANAGER.reset();
+        jdbcTemplate.update("delete from system_config where config_key = ?", TASK_DEFAULTS_DB_KEY);
     }
 
-    /** 未登录访问连接和 Token 边界都必须返回 401。 */
+    /** 未登录访问全部 AutoDL 管理边界都必须返回 401。 */
     @Test
     void unauthenticatedRequestsReturn401() throws Exception {
         mockMvc.perform(get(CONNECTION_PATH)).andExpect(status().isUnauthorized());
         mockMvc.perform(get(TOKENS_PATH)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(TASK_DEFAULTS_PATH)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(DIAGNOSTICS_PATH)).andExpect(status().isUnauthorized());
     }
 
-    /** 普通用户访问 AutoDL 管理边界必须返回 403。 */
+    /** 普通用户访问全部 AutoDL 管理边界必须返回 403。 */
     @Test
     @WithMockUser(roles = "USER")
     void nonAdminRequestsReturn403() throws Exception {
@@ -103,6 +118,176 @@ class AutoDlAdminHttpContractTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"blocked\",\"token\":\"blocked-token-1234\"}"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get(TASK_DEFAULTS_PATH)).andExpect(status().isForbidden());
+        mockMvc.perform(get(DIAGNOSTICS_PATH)).andExpect(status().isForbidden());
+    }
+
+    /** Task Defaults 同时展示有效、非法、缺失字段、来源和价格原始值/展示值。 */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void taskDefaultsExposeFieldStatusSourcesAndPriceConversion() throws Exception {
+        jdbcTemplate.update(
+                "insert into system_config (config_key, config_value, updated_at) values (?, ?, current_timestamp)",
+                TASK_DEFAULTS_DB_KEY,
+                "image-db-001"
+        );
+
+        MvcResult result = mockMvc.perform(get(TASK_DEFAULTS_PATH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andReturn();
+
+        JsonNode fields = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("fields");
+        assertThat(fieldKeys(fields)).containsExactlyInAnyOrder(
+                "imageUuid",
+                "gpuNameSet",
+                "gpuCount",
+                "cudaVersion",
+                "cpuNumRange",
+                "memorySizeRange",
+                "priceRange",
+                "maxRuntimeSeconds"
+        );
+
+        assertField(fieldByKey(fields, "imageUuid"), "valid", "database", "image-db-001");
+        assertField(fieldByKey(fields, "gpuNameSet"), "valid", "environment", "RTX 4090");
+        assertField(fieldByKey(fields, "gpuCount"), "valid", "configuration-file", "1");
+        assertField(fieldByKey(fields, "cudaVersion"), "valid", "configuration-file", "118");
+
+        JsonNode cpuRange = fieldByKey(fields, "cpuNumRange");
+        assertThat(cpuRange.path("status").asText()).isEqualTo("invalid");
+        assertThat(cpuRange.path("source").asText()).isEqualTo("configuration-file");
+        assertThat(cpuRange.path("value").path("from").asInt()).isEqualTo(16);
+        assertThat(cpuRange.path("value").path("to").asInt()).isEqualTo(4);
+        assertThat(cpuRange.path("reason").asText()).isNotBlank();
+
+        JsonNode memoryRange = fieldByKey(fields, "memorySizeRange");
+        assertThat(memoryRange.path("status").asText()).isEqualTo("valid");
+        assertThat(memoryRange.path("source").asText()).isEqualTo("configuration-file");
+        assertThat(memoryRange.path("value").path("from").asInt()).isEqualTo(16);
+        assertThat(memoryRange.path("value").path("to").asInt()).isEqualTo(64);
+
+        JsonNode priceRange = fieldByKey(fields, "priceRange");
+        assertThat(priceRange.path("status").asText()).isEqualTo("valid");
+        assertThat(priceRange.path("source").asText()).isEqualTo("configuration-file");
+        assertThat(priceRange.path("value").path("fromMilli").asInt()).isEqualTo(100);
+        assertThat(priceRange.path("value").path("toMilli").asInt()).isEqualTo(9000);
+        assertThat(priceRange.path("displayValue").path("fromYuanPerHour").asDouble()).isEqualTo(0.1);
+        assertThat(priceRange.path("displayValue").path("toYuanPerHour").asDouble()).isEqualTo(9.0);
+        assertThat(priceRange.path("displayValue").path("unit").asText()).isEqualTo("元/小时");
+
+        JsonNode maxRuntime = fieldByKey(fields, "maxRuntimeSeconds");
+        assertThat(maxRuntime.has("value")).isTrue();
+        assertThat(maxRuntime.path("status").asText()).isEqualTo("missing");
+        assertThat(maxRuntime.path("source").asText()).isEqualTo("missing");
+        assertThat(maxRuntime.path("reason").asText()).isNotBlank();
+    }
+
+    /** 诊断组合 8081 可达性、地址来源、脱敏当前 Token、完整默认值键和最近失败测通结果。 */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void diagnosticsCombineDefaultsAndLatestFailedSavedTokenTestWithoutSecrets() throws Exception {
+        jdbcTemplate.update(
+                "insert into system_config (config_key, config_value, updated_at) values (?, ?, current_timestamp)",
+                TASK_DEFAULTS_DB_KEY,
+                "image-db-001"
+        );
+        String address = "https://autodl-diagnostics.example.test";
+        String token = "autodl-token-diagnostics-1234";
+        String failedDetail = "AutoDL probe failed for token " + token;
+
+        mockMvc.perform(put(CONNECTION_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"baseUrl\":\"" + address + "\"}"))
+                .andExpect(status().isOk());
+
+        JsonNode created = createToken("autodl-diagnostics-test", token);
+        String tokenId = created.path("id").asText();
+        mockMvc.perform(post(TOKENS_PATH + "/" + tokenId + "/select"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(TOKENS_PATH + "/" + tokenId + "/test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ok").value(true));
+        ECI_MANAGER.failTokenTest(failedDetail);
+        mockMvc.perform(post(TOKENS_PATH + "/" + tokenId + "/test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ok").value(false));
+
+        MvcResult result = mockMvc.perform(get(DIAGNOSTICS_PATH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.eciManagerReachable").value(true))
+                .andExpect(jsonPath("$.data.autodl.baseUrl").value(address))
+                .andExpect(jsonPath("$.data.autodl.source").value("database"))
+                .andExpect(jsonPath("$.data.currentToken.configured").value(true))
+                .andExpect(jsonPath("$.data.currentToken.tokenHint").value(
+                        org.hamcrest.Matchers.containsString("****")
+                ))
+                .andExpect(jsonPath("$.data.lastTokenTest.ok").value(false))
+                .andExpect(jsonPath("$.data.lastTokenTest.detail").value(
+                        org.hamcrest.Matchers.containsString("AutoDL probe failed")
+                ))
+                .andReturn();
+
+        JsonNode properties = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("taskDefaultsProperties");
+        assertThat(fieldKeys(properties)).containsExactlyInAnyOrder(
+                "training.clouds.autodl.image-uuid",
+                "training.clouds.autodl.gpu-name-set",
+                "training.clouds.autodl.gpu-count",
+                "training.clouds.autodl.cuda-version",
+                "training.clouds.autodl.cpu-num-from",
+                "training.clouds.autodl.cpu-num-to",
+                "training.clouds.autodl.memory-size-from-gib",
+                "training.clouds.autodl.memory-size-to-gib",
+                "training.clouds.autodl.price-from-milli",
+                "training.clouds.autodl.price-to-milli",
+                "training.clouds.autodl.deployment-type",
+                "training.clouds.autodl.reuse-container",
+                "training.clouds.autodl.max-runtime-seconds"
+        );
+        Map<String, String> expectedSources = Map.ofEntries(
+                Map.entry("training.clouds.autodl.image-uuid", "database"),
+                Map.entry("training.clouds.autodl.gpu-name-set", "environment"),
+                Map.entry("training.clouds.autodl.gpu-count", "configuration-file"),
+                Map.entry("training.clouds.autodl.cuda-version", "configuration-file"),
+                Map.entry("training.clouds.autodl.cpu-num-from", "configuration-file"),
+                Map.entry("training.clouds.autodl.cpu-num-to", "configuration-file"),
+                Map.entry("training.clouds.autodl.memory-size-from-gib", "configuration-file"),
+                Map.entry("training.clouds.autodl.memory-size-to-gib", "configuration-file"),
+                Map.entry("training.clouds.autodl.price-from-milli", "configuration-file"),
+                Map.entry("training.clouds.autodl.price-to-milli", "configuration-file"),
+                Map.entry("training.clouds.autodl.deployment-type", "configuration-file"),
+                Map.entry("training.clouds.autodl.reuse-container", "configuration-file"),
+                Map.entry("training.clouds.autodl.max-runtime-seconds", "missing")
+        );
+        expectedSources.forEach((key, source) -> assertThat(fieldByKey(properties, key).path("source").asText())
+                .as("Task Defaults 属性 %s 的来源", key)
+                .isEqualTo(source));
+        assertThat(fieldByKey(properties, "training.clouds.autodl.price-from-milli").path("value").asText())
+                .isEqualTo("100");
+        assertThat(fieldByKey(properties, "training.clouds.autodl.price-to-milli").path("value").asText())
+                .isEqualTo("9000");
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(token)
+                .doesNotContain(FakeEciManagerServer.API_KEY)
+                .doesNotContain(OSS_SECRET)
+                .doesNotContain(RAW_CLOUD_RESPONSE);
+    }
+
+    /** 8081 健康检查失败时诊断仍返回，并明确标记不可达。 */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void diagnosticsReportUnreachableEciManager() throws Exception {
+        ECI_MANAGER.setHealthReachable(false);
+
+        mockMvc.perform(get(DIAGNOSTICS_PATH))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.eciManagerReachable").value(false));
     }
 
     /** 保存连接地址后，下一次读取和 8081 运行时配置都必须立即看到新地址。 */
@@ -244,6 +429,37 @@ class AutoDlAdminHttpContractTest {
         return null;
     }
 
+    /** 按 key 查找 Task Defaults 字段或诊断属性，缺失时让测试直接失败。 */
+    private static JsonNode fieldByKey(JsonNode fields, String key) {
+        for (JsonNode field : fields) {
+            if (key.equals(field.path("key").asText())) {
+                return field;
+            }
+        }
+        throw new AssertionError("缺少 Task Defaults 字段: " + key);
+    }
+
+    /** 提取字段或诊断属性 key，供列表完整性断言。 */
+    private static List<String> fieldKeys(JsonNode fields) {
+        List<String> keys = new ArrayList<>();
+        fields.forEach(field -> keys.add(field.path("key").asText()));
+        return keys;
+    }
+
+    /** 断言普通字段的有效状态、来源和值；数组值按逗号拼接比较。 */
+    private static void assertField(JsonNode field, String status, String source, String expectedValue) {
+        assertThat(field.path("status").asText()).isEqualTo(status);
+        assertThat(field.path("source").asText()).isEqualTo(source);
+        JsonNode value = field.path("value");
+        if (value.isArray()) {
+            List<String> values = new ArrayList<>();
+            value.forEach(item -> values.add(item.asText()));
+            assertThat(String.join(",", values)).isEqualTo(expectedValue);
+        } else {
+            assertThat(value.asText()).isEqualTo(expectedValue);
+        }
+    }
+
     /** 启动本机假 8081，供 8080 真实 HTTP 客户端调用。 */
     private static FakeEciManagerServer startEciManager() {
         try {
@@ -268,6 +484,9 @@ class AutoDlAdminHttpContractTest {
         private final HttpServer server;
         private final ObjectMapper mapper = new ObjectMapper();
         private final AtomicReference<String> baseUrl = new AtomicReference<>(INITIAL_ADDRESS);
+        private volatile boolean healthReachable = true;
+        private volatile boolean tokenTestOk = true;
+        private volatile String tokenTestDetail = "";
         private volatile String lastSelectedToken = "";
         private volatile String lastTestedToken = "";
 
@@ -308,8 +527,22 @@ class AutoDlAdminHttpContractTest {
         /** 恢复测试初始状态。 */
         private void reset() {
             baseUrl.set(INITIAL_ADDRESS);
+            healthReachable = true;
+            tokenTestOk = true;
+            tokenTestDetail = "";
             lastSelectedToken = "";
             lastTestedToken = "";
+        }
+
+        /** 控制假 8081 健康检查是否可达。 */
+        private void setHealthReachable(boolean reachable) {
+            healthReachable = reachable;
+        }
+
+        /** 让下一次已保存 Token 测通返回失败详情。 */
+        private void failTokenTest(String detail) {
+            tokenTestOk = false;
+            tokenTestDetail = detail;
         }
 
         /** 路由测试用 8081 API。 */
@@ -317,6 +550,11 @@ class AutoDlAdminHttpContractTest {
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if ("GET".equals(method) && "/actuator/health".equals(path)) {
+                write(exchange, healthReachable ? 200 : 503,
+                        healthReachable ? "{\"status\":\"UP\"}" : "{\"status\":\"DOWN\"}");
+                return;
+            }
             if ("GET".equals(method) && "/api/v1/eci/runtime-config".equals(path)) {
                 write(exchange, 200, configResponse());
                 return;
@@ -336,9 +574,16 @@ class AutoDlAdminHttpContractTest {
             if ("POST".equals(method) && "/api/v1/eci/runtime-credentials/test".equals(path)) {
                 JsonNode json = mapper.readTree(body);
                 lastTestedToken = json.path("token").asText();
-                write(exchange, 200,
-                        "{\"success\":true,\"message\":null,\"data\":{\"resource\":\"AUTODL\","
-                                + "\"ok\":true,\"accessKeyHint\":\"****\",\"detail\":\"\"}}");
+                String detail = tokenTestDetail.isBlank() ? "AutoDL probe ok" : tokenTestDetail;
+                write(exchange, 200, """
+                        {"success":true,"message":null,"data":{
+                          "resource":"AUTODL",
+                          "ok":%s,
+                          "accessKeyHint":"****",
+                          "detail":"%s",
+                          "rawResponse":"%s"
+                        }}
+                        """.formatted(tokenTestOk, detail, RAW_CLOUD_RESPONSE));
                 return;
             }
             write(exchange, 404, "{\"success\":false,\"message\":\"not found\",\"data\":null}");

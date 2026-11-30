@@ -7,6 +7,8 @@ import {
   deleteAutoDlToken,
   deleteEciAccessCredential,
   fetchAutoDlConnection,
+  fetchAutoDlDiagnostics,
+  fetchAutoDlTaskDefaults,
   fetchAutoDlTokens,
   fetchCloudResourceConfig,
   fetchEciAccessCredentials,
@@ -19,6 +21,8 @@ import {
   selectEciAccessCredential,
   testSavedAutoDlToken,
   testSavedEciAccessCredential,
+  type AutoDlDiagnosticsResponse,
+  type AutoDlTaskDefaultField,
   type AutoDlTokenResponse,
   type CloudResourceConfigField,
   type CloudResourceConfigResponse,
@@ -64,6 +68,12 @@ const autoDlTokenPending = ref(false)
 const autoDlTokensError = ref('')
 const autoDlTokenMessage = ref('')
 const autoDlTestResults = reactive<Record<string, string>>({})
+const autoDlTaskDefaults = ref<AutoDlTaskDefaultField[]>([])
+const autoDlTaskDefaultsLoading = ref(true)
+const autoDlTaskDefaultsError = ref('')
+const autoDlDiagnostics = ref<AutoDlDiagnosticsResponse | null>(null)
+const autoDlDiagnosticsLoading = ref(true)
+const autoDlDiagnosticsError = ref('')
 
 const configLoading = ref(true)
 const configError = ref('')
@@ -100,6 +110,8 @@ onMounted(() => {
   void loadCloudResourceConfig()
   void loadAutoDlConnection()
   void loadAutoDlTokens()
+  void loadAutoDlTaskDefaults()
+  void loadAutoDlDiagnostics()
 })
 
 /** 加载 ECI 凭据列表并保持脱敏展示。 */
@@ -347,6 +359,8 @@ function refreshActiveService() {
   }
   void loadAutoDlConnection()
   void loadAutoDlTokens()
+  void loadAutoDlTaskDefaults()
+  void loadAutoDlDiagnostics()
 }
 
 /** 读取 8081 当前生效的 AutoDL API 地址。 */
@@ -363,6 +377,35 @@ async function loadAutoDlConnection() {
   }
 }
 
+/** 读取只读 AutoDL Task Defaults。 */
+async function loadAutoDlTaskDefaults() {
+  autoDlTaskDefaultsLoading.value = true
+  autoDlTaskDefaultsError.value = ''
+  try {
+    const response = await fetchAutoDlTaskDefaults()
+    autoDlTaskDefaults.value = response.fields
+  } catch (error) {
+    autoDlTaskDefaults.value = []
+    autoDlTaskDefaultsError.value = `读取 AutoDL Task Defaults 失败：${errorText(error, '请求失败')}`
+  } finally {
+    autoDlTaskDefaultsLoading.value = false
+  }
+}
+
+/** 读取 AutoDL 高级诊断组合。 */
+async function loadAutoDlDiagnostics() {
+  autoDlDiagnosticsLoading.value = true
+  autoDlDiagnosticsError.value = ''
+  try {
+    autoDlDiagnostics.value = await fetchAutoDlDiagnostics()
+  } catch (error) {
+    autoDlDiagnostics.value = null
+    autoDlDiagnosticsError.value = `读取 AutoDL 高级诊断失败：${errorText(error, '请求失败')}`
+  } finally {
+    autoDlDiagnosticsLoading.value = false
+  }
+}
+
 /** 保存 AutoDL API 地址并由 8081 立即用于后续调用。 */
 async function saveConnectionAddress() {
   if (autoDlConnectionPending.value) return
@@ -373,6 +416,7 @@ async function saveConnectionAddress() {
     const response = await saveAutoDlConnection(autoDlConnectionUrl.value.trim())
     autoDlConnectionUrl.value = response.baseUrl
     autoDlConnectionMessage.value = 'AutoDL Cloud Connection 已保存并立即生效'
+    void loadAutoDlDiagnostics()
   } catch (error) {
     autoDlConnectionError.value = errorText(error, '保存 AutoDL Cloud Connection 失败')
   } finally {
@@ -432,6 +476,7 @@ async function selectAutoDlTokenItem(item: AutoDlTokenResponse) {
     await selectAutoDlToken(item.id)
     await loadAutoDlTokens()
     autoDlTokenMessage.value = 'AutoDL Token 已选用并立即生效'
+    void loadAutoDlDiagnostics()
   } catch (error) {
     autoDlTokensError.value = errorText(error, '选用 AutoDL Token 失败')
   } finally {
@@ -468,6 +513,7 @@ async function testAutoDlTokenItem(item: AutoDlTokenResponse) {
     const result = await testSavedAutoDlToken(item.id)
     autoDlTestResults[item.id] = `${result.ok ? '测通通过' : '测通未通过'}：${result.detail || result.tokenHint}`
     if (!result.ok) autoDlTokensError.value = autoDlTestResults[item.id]
+    void loadAutoDlDiagnostics()
   } catch (error) {
     autoDlTokensError.value = errorText(error, 'AutoDL Token 测通失败')
   } finally {
@@ -491,6 +537,80 @@ async function deleteAutoDlTokenItem(item: AutoDlTokenResponse) {
   } finally {
     autoDlTokenPending.value = false
   }
+}
+
+/** 将 Task Defaults 值转换成主页可读文本。 */
+function formatTaskDefaultValue(field: AutoDlTaskDefaultField) {
+  if (field.key === 'priceRange') {
+    const display = asRecord(field.displayValue)
+    if (display.fromYuanPerHour !== undefined && display.toYuanPerHour !== undefined) {
+      return `${scalarText(display.fromYuanPerHour)} 至 ${scalarText(display.toYuanPerHour)} 元/小时`
+    }
+    const rawRange = asRecord(field.value)
+    return `${scalarText(rawRange.fromMilli)} 至 ${scalarText(rawRange.toMilli)}（原始整数，无法换算）`
+  }
+  if (field.key === 'cpuNumRange' || field.key === 'memorySizeRange') return formatRange(field.value)
+  if (field.key === 'gpuNameSet' && Array.isArray(field.value)) return field.value.join(', ') || '未配置'
+  if (field.key === 'gpuCount') return `${scalarText(field.value)} 张`
+  if (field.key === 'maxRuntimeSeconds') return `${scalarText(field.value)} 秒`
+  return scalarText(field.value)
+}
+
+/** 格式化范围字段的起止值。 */
+function formatRange(value: unknown) {
+  const range = asRecord(value)
+  return `${scalarText(range.from)} 至 ${scalarText(range.to)}`
+}
+
+/** 将诊断属性值转换成单行文本。 */
+function formatPropertyValue(value: unknown) {
+  if (Array.isArray(value)) return value.map((item) => scalarText(item)).join(', ') || '未配置'
+  if (typeof value === 'object' && value !== null) return JSON.stringify(value)
+  return scalarText(value)
+}
+
+/** 将未知标量转换成可展示文本。 */
+function scalarText(value: unknown) {
+  return value === null || value === undefined || value === '' ? '未配置' : String(value)
+}
+
+/** 将未知对象安全转换为键值记录。 */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
+}
+
+/** 返回 Task Defaults 状态的中文名称。 */
+function statusLabel(status: string) {
+  if (status === 'valid') return '有效'
+  if (status === 'invalid') return '非法'
+  return '缺失'
+}
+
+/** 返回状态对应的徽标样式。 */
+function statusBadgeClass(status: string) {
+  if (status === 'valid') return 'badge--success'
+  if (status === 'invalid') return 'badge--danger'
+  return 'badge--warning'
+}
+
+/** 返回配置来源的中文名称。 */
+function sourceLabel(source: string) {
+  if (source === 'database') return '数据库'
+  if (source === 'environment') return '环境变量/覆盖项'
+  if (source === 'configuration-file') return '配置文件'
+  if (source === 'default') return '服务默认值'
+  return '缺失'
+}
+
+/** 返回最近一次 Token 测通结果摘要。 */
+function latestTokenTestSummary(ok: boolean | null) {
+  if (ok === null) return '尚未测通'
+  return ok ? '通过' : '失败'
+}
+
+/** 格式化可为空的诊断时间。 */
+function formatOptionalTime(value: string | null) {
+  return value ? formatTime(value) : '无'
 }
 
 /** 格式化凭据更新时间。 */
@@ -517,7 +637,7 @@ function errorText(error: unknown, fallback: string) {
       <button
         class="cloud-btn cloud-btn--ghost"
         type="button"
-        :disabled="activeService === 'eci' ? credentialsLoading || configLoading : autoDlConnectionLoading || autoDlTokensLoading"
+        :disabled="activeService === 'eci' ? credentialsLoading || configLoading : autoDlConnectionLoading || autoDlTokensLoading || autoDlTaskDefaultsLoading || autoDlDiagnosticsLoading"
         @click="refreshActiveService"
       >
         刷新
@@ -753,6 +873,123 @@ function errorText(error: unknown, fallback: string) {
         <p v-if="autoDlConnectionLoading" class="cloud-service-state">正在加载 AutoDL Cloud Connection…</p>
         <p v-if="autoDlConnectionMessage" aria-live="polite">{{ autoDlConnectionMessage }}</p>
         <p v-if="autoDlConnectionError" class="error-text" role="alert">{{ autoDlConnectionError }}</p>
+      </section>
+
+      <section class="admin-card cloud-service-card">
+        <div class="cloud-service-section-heading">
+          <div>
+            <h4>Task Defaults</h4>
+            <p>下一次 AutoDL 训练使用的只读镜像与资源默认值。</p>
+          </div>
+          <span class="badge">只读</span>
+        </div>
+
+        <p v-if="autoDlTaskDefaultsLoading" class="cloud-service-state">正在加载 AutoDL Task Defaults…</p>
+        <p v-else-if="autoDlTaskDefaultsError" class="error-text" role="alert">{{ autoDlTaskDefaultsError }}</p>
+        <div v-else-if="autoDlTaskDefaults.length" class="eci-table-wrap">
+          <table class="admin-table autodl-defaults-table">
+            <thead>
+              <tr>
+                <th>字段</th>
+                <th>当前值</th>
+                <th>状态</th>
+                <th>来源</th>
+                <th>原因</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="field in autoDlTaskDefaults" :key="field.key">
+                <td>{{ field.label }}</td>
+                <td>
+                  <code :class="{ 'autodl-price-value': field.key === 'priceRange' }">
+                    {{ formatTaskDefaultValue(field) }}
+                  </code>
+                </td>
+                <td><span class="badge" :class="statusBadgeClass(field.status)">{{ statusLabel(field.status) }}</span></td>
+                <td>{{ sourceLabel(field.source) }}</td>
+                <td class="autodl-reason">{{ field.reason }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="cloud-service-empty">暂无 AutoDL Task Defaults。</p>
+      </section>
+
+      <section class="admin-card cloud-service-card">
+        <details class="autodl-diagnostics">
+          <summary>高级诊断</summary>
+          <div class="autodl-diagnostics-body">
+            <p v-if="autoDlDiagnosticsLoading" class="cloud-service-state">正在加载 AutoDL 高级诊断…</p>
+            <p v-else-if="autoDlDiagnosticsError" class="error-text" role="alert">{{ autoDlDiagnosticsError }}</p>
+            <template v-else-if="autoDlDiagnostics">
+              <div class="autodl-diagnostic-grid">
+                <div>
+                  <span>8081 可达性</span>
+                  <strong>
+                    <span
+                      class="badge"
+                      :class="autoDlDiagnostics.eciManagerReachable ? 'badge--success' : 'badge--danger'"
+                    >
+                      {{ autoDlDiagnostics.eciManagerReachable ? '可达' : '不可达' }}
+                    </span>
+                  </strong>
+                </div>
+                <div>
+                  <span>AutoDL 地址</span>
+                  <strong><code>{{ autoDlDiagnostics.autodl.baseUrl || '未配置' }}</code></strong>
+                  <small>来源：{{ sourceLabel(autoDlDiagnostics.autodl.source) }}</small>
+                </div>
+                <div>
+                  <span>当前 Token</span>
+                  <strong>
+                    <span
+                      class="badge"
+                      :class="autoDlDiagnostics.currentToken.configured ? 'badge--success' : 'badge--warning'"
+                    >
+                      {{ autoDlDiagnostics.currentToken.configured ? '已配置' : '未配置' }}
+                    </span>
+                  </strong>
+                  <small v-if="autoDlDiagnostics.currentToken.tokenHint">
+                    <code>{{ autoDlDiagnostics.currentToken.tokenHint }}</code>
+                  </small>
+                </div>
+                <div>
+                  <span>最近一次已保存 Token 测通</span>
+                  <strong>{{ latestTokenTestSummary(autoDlDiagnostics.lastTokenTest.ok) }}</strong>
+                  <small>{{ formatOptionalTime(autoDlDiagnostics.lastTokenTest.testedAt) }}</small>
+                  <p v-if="autoDlDiagnostics.lastTokenTest.detail" class="autodl-test-detail">
+                    {{ autoDlDiagnostics.lastTokenTest.detail }}
+                  </p>
+                </div>
+              </div>
+
+              <div class="eci-table-wrap">
+                <table class="admin-table autodl-diagnostic-properties">
+                  <thead>
+                    <tr>
+                      <th>Task Defaults 属性键</th>
+                      <th>值</th>
+                      <th>状态</th>
+                      <th>来源</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="property in autoDlDiagnostics.taskDefaultsProperties" :key="property.key">
+                      <td><code>{{ property.key }}</code></td>
+                      <td>{{ formatPropertyValue(property.value) }}</td>
+                      <td>
+                        <span class="badge" :class="statusBadgeClass(property.status)">
+                          {{ statusLabel(property.status) }}
+                        </span>
+                      </td>
+                      <td>{{ sourceLabel(property.source) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+        </details>
       </section>
 
       <section class="admin-card cloud-service-card">
@@ -995,6 +1232,65 @@ function errorText(error: unknown, fallback: string) {
   gap: 12px;
 }
 
+.autodl-defaults-table td,
+.autodl-diagnostics td {
+  vertical-align: top;
+}
+
+.autodl-reason {
+  min-width: 180px;
+  color: #94a3b8;
+}
+
+.autodl-price-value {
+  color: #86efac;
+  font-weight: 600;
+}
+
+.autodl-diagnostics summary {
+  cursor: pointer;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.autodl-diagnostics-body {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.autodl-diagnostic-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.autodl-diagnostic-grid > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #243041;
+  border-radius: 10px;
+}
+
+.autodl-diagnostic-grid > div > span,
+.autodl-diagnostic-grid small {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.autodl-diagnostic-grid code {
+  overflow-wrap: anywhere;
+}
+
+.autodl-test-detail {
+  margin: 4px 0 0;
+  color: #cbd5e1;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .cloud-services-heading,
   .cloud-service-summary,
@@ -1003,7 +1299,8 @@ function errorText(error: unknown, fallback: string) {
     flex-direction: column;
   }
 
-  .cloud-config-fields {
+  .cloud-config-fields,
+  .autodl-diagnostic-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

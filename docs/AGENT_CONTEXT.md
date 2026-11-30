@@ -180,7 +180,7 @@ users 增加可空唯一 phone、email、organization、profile_completed_at。�
 
 **训练默认配置：** backend 通过 Spring Boot 导入 classpath 的 `training-cloud-defaults.yml`（源码在 `services/backend/src/main/resources/`）。`TrainingCloudDefaultsReader` 分别校验 `training.clouds.aliyun`（实例规格、资源、可选镜像缓存和运行上限）与 `training.clouds.autodl`（镜像 UUID、调度资源范围和运行上限等）。阿里云训练镜像仍由 `xjicloud.eci-manager.training-image` 提供。AutoDL 模板未预置可用镜像和资源范围；所选云配置缺失或无效时，任务保持排队并报告原因，不跨云回退。配置和部署见 [Deploy.md §4.3](Deploy.md#43-训练云默认配置)。
 
-AutoDL 的私有云 API 地址与 Token 目录由 8080 独立管理：地址保存到 8081 `runtime-config/autodl` 并热投影到后续 provider/测通调用；Token 保存在独立 `autodl_token` 表，选用时推送到 8081 当前 `AUTODL` 凭据。TrainingJob 不保存 Token 快照，后续调用始终读取当前 Token。
+AutoDL 的私有云 API 地址与 Token 目录由 8080 独立管理：地址保存到 8081 `runtime-config/autodl` 并热投影到后续 provider/测通调用；Token 保存在独立 `autodl_token` 表，选用时推送到 8081 当前 `AUTODL` 凭据。TrainingJob 不保存 Token 快照，后续调用始终读取当前 Token。管理员可通过只读 `task-defaults` 查看 8 个训练默认值字段的来源/状态/原因，并通过 `diagnostics` 查看 8081 可达性、连接来源、脱敏当前 Token、13 个默认值属性键和进程内最近一次已保存 Token 测通结果；响应不得包含完整 Token、密钥或原始云响应。
 
 8081 的 `STARTING` / `QUEUED` 与实例启动阶段在 8080 保持业务 `QUEUED`，只有明确收到 `RUNNING` 才进入业务 `RUNNING`。任务详情与 SSE 同时带 `computeStatus`、`cloudStatus`、`computeStatusReason`、`cancellationPending`、`cleanupPending` 和 `updatedAt`。`cleanupPending` 只在该 attempt 可能已请求云端且 8081 尚未确认清理时为 true；旧记录及缺失 `cleanupConfirmed` 的响应均按未确认处理。活动 `QUEUED` / `RUNNING` 即使已确认清理仍继续轮询任务终态；FAILED/CANCELLED/COMPLETED 的云端任务则在清理确认前继续轮询，删除和重试也会等待确认。
 
@@ -320,6 +320,8 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202611
 | GET/POST | `/admin/autodl/tokens`（独立 Token 列表；列表仅返回脱敏值） |
 | PUT/DELETE | `/admin/autodl/tokens/{id}`（仅改名；当前 Token 不可删除） |
 | POST | `/admin/autodl/tokens/{id}/select`、`/admin/autodl/tokens/{id}/test`（选用并热更新 8081；测已保存 Token） |
+| GET | `/admin/autodl/task-defaults`（只读展示 AutoDL 镜像与资源默认值、状态和来源） |
+| GET | `/admin/autodl/diagnostics`（8081 可达性、连接、脱敏 Token、默认值属性键和最近测通结果） |
 | GET/POST | `/admin/cloud-access-keys`（GET 必传 `resource=ECI_OPENAPI|OSS`；POST 用 `resources` 绑定一个或多个资源，并可带独立 `label`） |
 | GET/PUT/DELETE | `/admin/cloud-access-keys/{id}`（PUT 可更新 `label`） |
 | POST | `/admin/cloud-access-keys/{id}/select`（body 指定单个 `resource`）、`/admin/cloud-access-keys/{id}/test` |
