@@ -27,6 +27,7 @@ public class AutoDlTokenService {
     private final SystemConfigRepository systemConfigRepository;
     private final EciManagerClient eciManagerClient;
     private final EciManagerProperties eciManagerProperties;
+    private volatile LatestTokenTestSnapshot latestTokenTest;
 
     /** 注入 Token 数据、当前选择和 eci-manager 客户端。 */
     public AutoDlTokenService(
@@ -102,16 +103,30 @@ public class AutoDlTokenService {
         return toResponse(token, id);
     }
 
-    /** 使用已保存 Token 测通连接，详情再次脱敏。 */
+    /** 使用已保存 Token 测通连接，详情再次脱敏并保存在当前进程内。 */
     public AutoDlTokenTestResponse test(UUID id) {
         AutoDlToken token = requireToken(id);
         requireEciManagerConfigured("无法测通");
         EciManagerClient.TestResult result = eciManagerClient.testAutodlToken(token.getToken());
-        return new AutoDlTokenTestResponse(
-                result.ok(),
-                maskToken(token.getToken()),
-                sanitize(result.detail(), token.getToken())
-        );
+        String detail = sanitize(result.detail(), token.getToken());
+        latestTokenTest = new LatestTokenTestSnapshot(result.ok(), detail, Instant.now());
+        return new AutoDlTokenTestResponse(result.ok(), maskToken(token.getToken()), detail);
+    }
+
+    /** 返回当前 Token 的配置状态和脱敏提示。 */
+    public CurrentTokenSnapshot currentToken() {
+        UUID currentId = readCurrentId();
+        if (currentId == null) {
+            return new CurrentTokenSnapshot(false, "");
+        }
+        return repository.findById(currentId)
+                .map(token -> new CurrentTokenSnapshot(true, maskToken(token.getToken())))
+                .orElseGet(() -> new CurrentTokenSnapshot(false, ""));
+    }
+
+    /** 返回当前进程最近一次已保存 Token 的测通结果。 */
+    public LatestTokenTestSnapshot latestTokenTest() {
+        return latestTokenTest;
     }
 
     /** 删除非当前 Token；当前项必须保持可用。 */
@@ -211,6 +226,14 @@ public class AutoDlTokenService {
             throw new BusinessException(tooLongMessage, HttpStatus.BAD_REQUEST);
         }
         return trimmed;
+    }
+
+    /** 当前 Token 的脱敏状态。 */
+    public record CurrentTokenSnapshot(boolean configured, String tokenHint) {
+    }
+
+    /** 进程内最近一次已保存 Token 测通结果。 */
+    public record LatestTokenTestSnapshot(boolean ok, String detail, Instant testedAt) {
     }
 
     /** 校验 Token 非空、未脱敏且长度合法。 */

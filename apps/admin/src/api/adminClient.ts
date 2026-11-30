@@ -426,6 +426,49 @@ export interface AutoDlTokenTestResponse {
   detail: string
 }
 
+export type AutoDlDefaultStatus = 'valid' | 'missing' | 'invalid'
+export type AutoDlDefaultSource = 'database' | 'environment' | 'configuration-file' | 'missing'
+
+export interface AutoDlTaskDefaultField {
+  key: string
+  label: string
+  value: unknown
+  displayValue: unknown | null
+  status: AutoDlDefaultStatus
+  source: AutoDlDefaultSource
+  reason: string
+}
+
+export interface AutoDlTaskDefaultsResponse {
+  fields: AutoDlTaskDefaultField[]
+}
+
+export interface AutoDlTaskDefaultProperty {
+  key: string
+  value: unknown
+  status: AutoDlDefaultStatus
+  source: AutoDlDefaultSource
+  reason: string
+}
+
+export interface AutoDlDiagnosticsResponse {
+  eciManagerReachable: boolean
+  autodl: {
+    baseUrl: string
+    source: string
+  }
+  currentToken: {
+    configured: boolean
+    tokenHint: string
+  }
+  taskDefaultsProperties: AutoDlTaskDefaultProperty[]
+  lastTokenTest: {
+    ok: boolean | null
+    detail: string
+    testedAt: string | null
+  }
+}
+
 /** 读取 8081 当前生效的 AutoDL Cloud Connection。 */
 export function fetchAutoDlConnection() {
   return adminRequest<AutoDlConnectionResponse>('/api/v1/admin/autodl/connection')
@@ -477,4 +520,14 @@ export function testSavedAutoDlToken(id: string) {
 /** 删除非当前 AutoDL Token。 */
 export function deleteAutoDlToken(id: string) {
   return adminRequest<void>(`/api/v1/admin/autodl/tokens/${id}`, { method: 'DELETE' })
+}
+
+/** 读取只读 AutoDL Task Defaults。 */
+export function fetchAutoDlTaskDefaults() {
+  return adminRequest<AutoDlTaskDefaultsResponse>('/api/v1/admin/autodl/task-defaults')
+}
+
+/** 读取 AutoDL 连接、Token 和默认值组合诊断。 */
+export function fetchAutoDlDiagnostics() {
+  return adminRequest<AutoDlDiagnosticsResponse>('/api/v1/admin/autodl/diagnostics')
 }
