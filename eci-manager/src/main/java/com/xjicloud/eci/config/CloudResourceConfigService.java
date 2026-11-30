@@ -213,7 +213,9 @@ public class CloudResourceConfigService {
                         text(resolved, CloudResourceConfigKey.SECURITY_GROUP_ID)),
                 new CloudResourceConfigSnapshot.Oss(
                         resolved.get(CloudResourceConfigKey.OSS_ENABLED).parsed().booleanValue(),
+                        effectivePublicEndpoint(resolved),
                         text(resolved, CloudResourceConfigKey.OSS_ENDPOINT),
+                        text(resolved, CloudResourceConfigKey.OSS_AUTODL_ENDPOINT),
                         text(resolved, CloudResourceConfigKey.OSS_REGION),
                         text(resolved, CloudResourceConfigKey.OSS_BUCKET),
                         resolved.get(CloudResourceConfigKey.OSS_PATH_STYLE_ACCESS).parsed().booleanValue(),
@@ -225,6 +227,19 @@ public class CloudResourceConfigService {
                         resolved.get(CloudResourceConfigKey.FAILURE_LOG_TAIL_LINES).parsed().intValue(),
                         resolved.get(CloudResourceConfigKey.FAILURE_LOG_GRACE_SEC).parsed().intValue()),
                 Map.copyOf(values));
+    }
+
+    /** public 未显式配置时，兼容沿用显式配置的旧 ECI endpoint；两者都未覆盖时使用 public 默认值。 */
+    private static String effectivePublicEndpoint(Map<CloudResourceConfigKey, Resolved> resolved) {
+        Resolved publicEndpoint = resolved.get(CloudResourceConfigKey.OSS_PUBLIC_ENDPOINT);
+        if (!SOURCE_DEFAULT.equals(publicEndpoint.source())) {
+            return publicEndpoint.parsed().text();
+        }
+        Resolved eciEndpoint = resolved.get(CloudResourceConfigKey.OSS_ENDPOINT);
+        if (!SOURCE_DEFAULT.equals(eciEndpoint.source())) {
+            return eciEndpoint.parsed().text();
+        }
+        return publicEndpoint.parsed().text();
     }
 
     private static String text(Map<CloudResourceConfigKey, Resolved> resolved, CloudResourceConfigKey key) {

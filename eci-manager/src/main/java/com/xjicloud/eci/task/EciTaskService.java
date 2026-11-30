@@ -144,10 +144,16 @@ public class EciTaskService {
                 ? configSnapshot.advanced().defaultShmSize()
                 : properties.getDefaultShmSize();
         String shmSize = resolveShmSize(request.getShmSize(), memory, defaultShmSize);
+        String provider = resolveProvider(request.getProvider());
         Map<String, String> env = request.getEnv() != null ? new HashMap<>(request.getEnv()) : new HashMap<>();
         if (request.getStorage() != null) {
             env = configSnapshot != null
-                    ? taskStorageResolver.resolveAndBuildEnv(taskId, request.getStorage(), env, configSnapshot.oss())
+                    ? taskStorageResolver.resolveAndBuildEnv(
+                            taskId,
+                            provider,
+                            request.getStorage(),
+                            env,
+                            configSnapshot.oss())
                     : taskStorageResolver.resolveAndBuildEnv(taskId, request.getStorage(), env);
         }
         return new TaskSubmission(taskId, image, shmSize, env, configSnapshot);

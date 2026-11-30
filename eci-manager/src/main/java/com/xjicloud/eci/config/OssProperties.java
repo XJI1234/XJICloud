@@ -28,6 +28,10 @@ public class OssProperties {
     private boolean enabled = false;
     /** 必填（启用时）：OSS/S3 兼容 endpoint，勿带 path。 */
     private String endpoint = "";
+    /** 公网 OSS endpoint；为空时兼容回退到 endpoint。 */
+    private String publicEndpoint = "";
+    /** AutoDL 可达的 OSS endpoint；为空时任务按公网 endpoint 回退。 */
+    private String autodlEndpoint = "";
     /** 可选；阿里云场景下 SDK 用 AWS_GLOBAL，此字段主要透传给容器 env。 */
     private String region = "";
     /** 必填（启用时）：目标 Bucket。 */
@@ -55,6 +59,27 @@ public class OssProperties {
 
     public void setEndpoint(String endpoint) {
         this.endpoint = endpoint;
+    }
+
+    public String getPublicEndpoint() {
+        return runtimeValue(() -> publicEndpoint);
+    }
+
+    public void setPublicEndpoint(String publicEndpoint) {
+        this.publicEndpoint = publicEndpoint;
+    }
+
+    public String getAutodlEndpoint() {
+        return runtimeValue(() -> autodlEndpoint);
+    }
+
+    public void setAutodlEndpoint(String autodlEndpoint) {
+        this.autodlEndpoint = autodlEndpoint;
+    }
+
+    /** 公网操作用 public；旧配置只有 endpoint 时回退该值。 */
+    public String resolvedPublicEndpoint() {
+        return StringUtils.hasText(getPublicEndpoint()) ? getPublicEndpoint() : getEndpoint();
     }
 
     public String getRegion() {
@@ -109,7 +134,7 @@ public class OssProperties {
      * 网络目标是否齐全（不含 AccessKey）。种子 AK 只用于 {@link #isConfigured()} / {@code init()}。
      */
     public boolean hasTarget() {
-        return runtimeValue(() -> StringUtils.hasText(endpoint) && StringUtils.hasText(bucket));
+        return runtimeValue(() -> StringUtils.hasText(resolvedPublicEndpoint()) && StringUtils.hasText(bucket));
     }
 
     /**
@@ -129,6 +154,9 @@ public class OssProperties {
         CloudResourceConfigSnapshot.Oss oss = snapshot.oss();
         this.enabled = oss.enabled();
         this.endpoint = oss.endpoint();
+        // 相同的 public/ECI 值表示 public 尚未单独配置，保留旧 endpoint 回退语义。
+        this.publicEndpoint = oss.publicEndpoint().equals(oss.endpoint()) ? "" : oss.publicEndpoint();
+        this.autodlEndpoint = oss.autodlEndpoint();
         this.region = oss.region();
         this.bucket = oss.bucket();
         this.pathStyleAccess = oss.pathStyleAccess();

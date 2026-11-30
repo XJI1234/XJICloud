@@ -110,6 +110,8 @@ curl -X POST "$ECI_MANAGER_URL/api/v1/eci/tasks" \
 
 生产运行时凭据 API 仅应由受信任管理端/运维调用，不能暴露给普通用户。请求字段、`resource` 枚举、加密存储及轮换限制见 [云访问密钥管理说明](../eci-manager/docs/云访问密钥管理说明.md) 和 API 文档 §5。Aliyun 成对 AK 使用 `STATIC_AK`；AutoDL 使用其 Token。`.env` 仅作为启动初始化种子，不应作为运行时唯一密钥管理手段。
 
+OSS 运行配置包含公网、ECI 内网和 AutoDL 三个 endpoint，共享同一 Bucket、Region 与当前 OSS Access Credential。ECI/AutoDL 专用地址为空时按 provider 回退公网；管理端连接测试只验证公网路径，不代表容器内网可达。
+
 ## 5. 重要设计决策
 
 1. **Dataset 与 execution 分离**：数据集是可复用输入；每次训练是独立 attempt。重试可切换 provider，避免旧执行状态或旧产物污染新结果。

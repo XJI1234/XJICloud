@@ -9,7 +9,7 @@ public enum CloudResourceConfigKey {
     SECURITY_GROUP_ID("ECI_SECURITY_GROUP_ID", "ECI_SECURITY_GROUP_ID", Category.NETWORK, "", "安全组 ID", "", ValueType.TEXT),
 
     OSS_ENABLED("ECI_OSS_ENABLED", "ECI_OSS_ENABLED", Category.OSS, "", "启用 OSS", "true", ValueType.BOOLEAN),
-    OSS_ENDPOINT("ECI_OSS_ENDPOINT", "ECI_OSS_ENDPOINT", Category.OSS, "", "OSS 地址",
+    OSS_ENDPOINT("ECI_OSS_ENDPOINT", "ECI_OSS_ENDPOINT", Category.OSS, "", "ECI 内网 OSS 地址",
             "https://oss-cn-hangzhou-internal.aliyuncs.com", ValueType.URL),
     OSS_REGION("ECI_OSS_REGION", "ECI_OSS_REGION", Category.OSS, "", "OSS 地域", "cn-hangzhou", ValueType.TEXT),
     OSS_BUCKET("ECI_OSS_BUCKET", "ECI_OSS_BUCKET", Category.OSS, "", "OSS 存储桶", "", ValueType.TEXT),
@@ -17,6 +17,10 @@ public enum CloudResourceConfigKey {
             ValueType.BOOLEAN),
     OSS_PRESIGN_EXPIRATION_MINUTES("ECI_OSS_PRESIGN_EXPIRATION_MINUTES", "ECI_OSS_PRESIGN_EXPIRATION_MINUTES", Category.OSS, "",
             "预签名 URL 有效期（分钟）", "1440", ValueType.POSITIVE_INTEGER),
+    OSS_PUBLIC_ENDPOINT("ECI_OSS_PUBLIC_ENDPOINT", "ECI_OSS_PUBLIC_ENDPOINT", Category.OSS, "", "公网 OSS 地址",
+            "https://oss-cn-hangzhou.aliyuncs.com", ValueType.REQUIRED_URL),
+    OSS_AUTODL_ENDPOINT("ECI_OSS_AUTODL_ENDPOINT", "ECI_OSS_AUTODL_ENDPOINT", Category.OSS, "", "AutoDL OSS 地址",
+            "", ValueType.URL),
 
     DEFAULT_IMAGE("ECI_DEFAULT_IMAGE", "ECI_DEFAULT_IMAGE", Category.ADVANCED, "镜像与共享内存", "默认镜像", "", ValueType.TEXT),
     DEFAULT_SHM_SIZE("ECI_DEFAULT_SHM_SIZE", "ECI_DEFAULT_SHM_SIZE", Category.ADVANCED, "镜像与共享内存", "默认共享内存", "",
@@ -55,6 +59,7 @@ public enum CloudResourceConfigKey {
     public enum ValueType {
         TEXT(true, "任意文本"),
         URL(true, "须为带协议和主机名的 URL，如 https://oss-cn-hangzhou-internal.aliyuncs.com"),
+        REQUIRED_URL(false, "须为带协议和主机名的 URL，如 https://oss-cn-hangzhou.aliyuncs.com"),
         BOOLEAN(false, "只能填写 true 或 false"),
         POSITIVE_INTEGER(false, "必须是大于 0 的整数"),
         NON_NEGATIVE_INTEGER(false, "必须是不小于 0 的整数"),

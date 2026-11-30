@@ -42,6 +42,8 @@ public class OssStorageService {
     private static final Logger log = LoggerFactory.getLogger(OssStorageService.class);
 
     public static final String KEY_ENDPOINT = "oss.endpoint";
+    public static final String KEY_ECI_ENDPOINT = "oss.eci-endpoint";
+    public static final String KEY_AUTODL_ENDPOINT = "oss.autodl-endpoint";
     public static final String KEY_REGION = "oss.region";
     public static final String KEY_BUCKET = "oss.bucket";
     public static final String KEY_ACCESS_KEY = "oss.access-key";
@@ -79,6 +81,8 @@ public class OssStorageService {
         OssRuntimeConfig current = runtimeConfig == null ? loadRuntimeConfig() : runtimeConfig;
         OssRuntimeConfig next = new OssRuntimeConfig(
                 current.endpoint(),
+                current.eciEndpoint(),
+                current.autodlEndpoint(),
                 current.region(),
                 current.bucket(),
                 accessKey,
@@ -148,6 +152,8 @@ public class OssStorageService {
     public synchronized Map<String, String> getPublicConfig() {
         Map<String, String> map = new HashMap<>();
         map.put("endpoint", runtimeConfig.endpoint());
+        map.put("eciEndpoint", runtimeConfig.eciEndpoint());
+        map.put("autodlEndpoint", runtimeConfig.autodlEndpoint());
         map.put("region", runtimeConfig.region());
         map.put("bucket", runtimeConfig.bucket());
         map.put("accessKeyConfigured", String.valueOf(hasCredential(runtimeConfig.accessKey())));
@@ -159,10 +165,12 @@ public class OssStorageService {
 
     @Transactional
     public void updateConfig(Map<String, String> values, String updatedBy) {
-        if (values.get("endpoint") != null && !values.get("endpoint").isBlank()) {
-            values.put("endpoint", normalizeEndpointForSdk(values.get("endpoint")));
-        }
-        saveConfig(KEY_ENDPOINT, values.get("endpoint"), updatedBy);
+        String endpoint = normalizeEndpointForSdk(values.get("endpoint"));
+        String eciEndpoint = normalizeEndpointForSdk(values.get("eciEndpoint"));
+        String autodlEndpoint = normalizeEndpointForSdk(values.get("autodlEndpoint"));
+        saveConfig(KEY_ENDPOINT, endpoint, updatedBy, false);
+        saveConfig(KEY_ECI_ENDPOINT, eciEndpoint, updatedBy, values.containsKey("eciEndpoint"));
+        saveConfig(KEY_AUTODL_ENDPOINT, autodlEndpoint, updatedBy, values.containsKey("autodlEndpoint"));
         saveConfig(KEY_REGION, values.get("region"), updatedBy);
         saveConfig(KEY_BUCKET, values.get("bucket"), updatedBy);
         if (shouldPersistCredential(values.get("accessKey"))) {
@@ -192,6 +200,8 @@ public class OssStorageService {
         OssRuntimeConfig current = runtimeConfig == null ? loadRuntimeConfig() : runtimeConfig;
         OssRuntimeConfig testConfig = new OssRuntimeConfig(
                 current.endpoint(),
+                current.eciEndpoint(),
+                current.autodlEndpoint(),
                 current.region(),
                 current.bucket(),
                 accessKey,
@@ -291,6 +301,8 @@ public class OssStorageService {
         CredentialPair current = currentOssCredential();
         return new OssRuntimeConfig(
                 getConfigValue(KEY_ENDPOINT, defaults.endpoint()),
+                emptyIfNull(getConfigValueIncludingBlank(KEY_ECI_ENDPOINT, defaults.eciEndpoint())),
+                emptyIfNull(getConfigValueIncludingBlank(KEY_AUTODL_ENDPOINT, defaults.autodlEndpoint())),
                 getConfigValue(KEY_REGION, defaults.region()),
                 getConfigValue(KEY_BUCKET, defaults.bucket()),
                 current == null ? getConfigValue(KEY_ACCESS_KEY, defaults.accessKey()) : current.accessKey(),
@@ -298,6 +310,11 @@ public class OssStorageService {
                 Boolean.parseBoolean(getConfigValue(KEY_PATH_STYLE, String.valueOf(defaults.pathStyleAccess()))),
                 defaults.presignExpirationMinutes()
         );
+    }
+
+    /** 生产运行时统一使用空字符串表示未配置的专用 endpoint。 */
+    private static String emptyIfNull(String value) {
+        return value == null ? "" : value;
     }
 
     /** 解析当前 OSS Access Credential；缺失或不完整时回退旧 platform SystemConfig。 */
@@ -329,8 +346,19 @@ public class OssStorageService {
                 .orElse(fallback);
     }
 
+    /** 可选 endpoint 的空字符串是显式值，用于表示回退公网而不是继续落回环境默认。 */
+    private String getConfigValueIncludingBlank(String key, String fallback) {
+        return systemConfigRepository.findById(key)
+                .map(SystemConfig::getConfigValue)
+                .orElse(fallback);
+    }
+
     private void saveConfig(String key, String value, String updatedBy) {
-        if (value == null || value.isBlank()) {
+        saveConfig(key, value, updatedBy, false);
+    }
+
+    private void saveConfig(String key, String value, String updatedBy, boolean persistBlank) {
+        if (value == null || (value.isBlank() && !persistBlank)) {
             return;
         }
         SystemConfig config = systemConfigRepository.findById(key).orElseGet(SystemConfig::new);

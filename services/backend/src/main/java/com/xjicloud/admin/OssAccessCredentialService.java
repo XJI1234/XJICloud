@@ -14,6 +14,7 @@ import com.xjicloud.oss.OssRuntimeConfig;
 import com.xjicloud.oss.OssStorageService;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -158,10 +159,7 @@ public class OssAccessCredentialService {
         String configError = null;
         String credentialError = null;
         try {
-            eciManagerClient.saveCloudResourceConfigSection("oss", Map.of(
-                    "ECI_OSS_BUCKET", config.bucket(),
-                    "ECI_OSS_REGION", config.region()
-            ));
+            eciManagerClient.saveCloudResourceConfigSection("oss", syncConfig(config));
             configSynced = true;
         } catch (RuntimeException ex) {
             configError = errorMessage(ex, key);
@@ -182,6 +180,24 @@ public class OssAccessCredentialService {
                     + (credentialError == null ? "" : "；Key: " + credentialError);
         }
         return new OssSyncStatus(ok, configSynced, credentialSynced, message);
+    }
+
+    /** 组装 8081 OSS 配置；旧兼容快照没有专用 endpoint 字段时只同步 Bucket/Region。 */
+    private static Map<String, String> syncConfig(OssRuntimeConfig config) {
+        Map<String, String> values = new LinkedHashMap<>();
+        if (config.eciEndpoint() != null || config.autodlEndpoint() != null) {
+            values.put("ECI_OSS_PUBLIC_ENDPOINT", nullToEmpty(config.endpoint()));
+            values.put("ECI_OSS_ENDPOINT", nullToEmpty(config.eciEndpoint()));
+            values.put("ECI_OSS_AUTODL_ENDPOINT", nullToEmpty(config.autodlEndpoint()));
+        }
+        values.put("ECI_OSS_BUCKET", nullToEmpty(config.bucket()));
+        values.put("ECI_OSS_REGION", nullToEmpty(config.region()));
+        return values;
+    }
+
+    /** 配置同步允许空字符串，保持明确的回退公网语义。 */
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     /** 读取当前 OSS 凭据 ID 并写入 SystemConfig。 */

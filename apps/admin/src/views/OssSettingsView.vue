@@ -18,6 +18,8 @@ import {
 
 const form = reactive({
   endpoint: '',
+  eciEndpoint: '',
+  autodlEndpoint: '',
   region: '',
   bucket: '',
   pathStyleAccess: 'true',
@@ -55,6 +57,8 @@ async function loadPage() {
 /** 将后端配置映射到表单，不在页面保留 Key/Secret。 */
 function applyConfig(response: OssConfigResponse) {
   form.endpoint = response.config.endpoint ?? ''
+  form.eciEndpoint = response.config.eciEndpoint ?? ''
+  form.autodlEndpoint = response.config.autodlEndpoint ?? ''
   form.region = response.config.region ?? ''
   form.bucket = response.config.bucket ?? ''
   form.pathStyleAccess = response.config.pathStyleAccess ?? 'true'
@@ -77,6 +81,8 @@ async function saveConfig() {
   try {
     const response = await updateOssConfig({
       endpoint: form.endpoint,
+      eciEndpoint: form.eciEndpoint,
+      autodlEndpoint: form.autodlEndpoint,
       region: form.region,
       bucket: form.bucket,
       pathStyleAccess: form.pathStyleAccess,
@@ -228,7 +234,7 @@ function errorText(error: unknown, fallback: string) {
 <template>
   <div class="oss-page">
     <p class="admin-hint">
-      公网 Endpoint 用于 8080 与浏览器上传；训练侧只同步 Bucket、Region 和当前 Key，不会把公网 Endpoint 写入 8081。
+      公网 Endpoint 用于 8080、浏览器上传和 OSS 测通；三个 Endpoint 共享同一 Bucket、Region 与当前凭据。ECI 内网和 AutoDL Endpoint 留空时回退公网。
       凭据列表只显示脱敏值，完整 Secret 仅在新增时提交一次。当前凭据不可删除，轮换请新增后选用。
     </p>
     <h2 class="admin-page-title">OSS 配置</h2>
@@ -245,6 +251,14 @@ function errorText(error: unknown, fallback: string) {
         <label class="admin-field">
           <span>公网 Endpoint</span>
           <input v-model="form.endpoint" class="admin-input" type="text" placeholder="https://oss-cn-hangzhou.aliyuncs.com" />
+        </label>
+        <label class="admin-field">
+          <span>ECI 内网 Endpoint</span>
+          <input v-model="form.eciEndpoint" class="admin-input" type="text" placeholder="留空则回退公网 Endpoint" />
+        </label>
+        <label class="admin-field">
+          <span>AutoDL Endpoint</span>
+          <input v-model="form.autodlEndpoint" class="admin-input" type="text" placeholder="留空则回退公网 Endpoint" />
         </label>
         <label class="admin-field">
           <span>Region</span>
@@ -272,7 +286,7 @@ function errorText(error: unknown, fallback: string) {
       </form>
       <div v-if="syncStatus" class="oss-sync-status" :class="{ 'oss-sync-status--ok': syncStatus.ok }">
         <strong>{{ syncStatus.ok ? '8081 已同步' : '8081 同步不完整' }}</strong>
-        <span>Bucket/Region：{{ syncStatus.configSynced ? '已同步' : '未同步' }}</span>
+        <span>Bucket/Region/Endpoint：{{ syncStatus.configSynced ? '已同步' : '未同步' }}</span>
         <span>Key：{{ syncStatus.credentialSynced ? '已同步' : '未同步' }}</span>
         <span v-if="!syncStatus.ok">{{ syncStatus.message }}</span>
       </div>

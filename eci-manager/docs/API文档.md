@@ -776,10 +776,10 @@ Mock 下 `resource=ECI_OPENAPI` 的 test 期望 **400**。真云测 ECI 须 `eci
 | 分类 | 键 |
 |---|---|
 | network | `ECI_REGION_ID`, `ECI_VPC_ID`, `ECI_VSWITCH_ID`, `ECI_SECURITY_GROUP_ID` |
-| oss | `ECI_OSS_ENABLED`, `ECI_OSS_ENDPOINT`, `ECI_OSS_REGION`, `ECI_OSS_BUCKET`, `ECI_OSS_PATH_STYLE_ACCESS`, `ECI_OSS_PRESIGN_EXPIRATION_MINUTES` |
+| oss | `ECI_OSS_ENABLED`, `ECI_OSS_PUBLIC_ENDPOINT`, `ECI_OSS_ENDPOINT`, `ECI_OSS_AUTODL_ENDPOINT`, `ECI_OSS_REGION`, `ECI_OSS_BUCKET`, `ECI_OSS_PATH_STYLE_ACCESS`, `ECI_OSS_PRESIGN_EXPIRATION_MINUTES` |
 | advanced | `ECI_DEFAULT_IMAGE`, `ECI_DEFAULT_SHM_SIZE`, `ECI_CREATE_TIMEOUT_SEC`, `ECI_FAILURE_LOG_TAIL_LINES`, `ECI_FAILURE_LOG_GRACE_SEC` |
 
-集中默认值中默认镜像为空、创建超时为 `1800` 秒。所有字段的默认值和校验规则见 [设计与使用说明](./设计与使用说明.md) §4.5。非法值返回 400 字段错误，不保存也不替换运行时快照；配置只影响后续新任务/操作；任务启动参数和预签名 URL 使用提交时解析值，但终态产物证据检查使用当前 OSS 客户端与 Bucket。活动任务期间切换 OSS Bucket 可能导致旧任务产物校验失败，应视为当前限制。
+集中默认值中默认镜像为空、创建超时为 `1800` 秒。`ECI_OSS_PUBLIC_ENDPOINT` 是公网地址，`ECI_OSS_ENDPOINT` 是 ECI 内网地址，`ECI_OSS_AUTODL_ENDPOINT` 是 AutoDL 地址；后两者为空时回退公网。所有字段的默认值和校验规则见 [设计与使用说明](./设计与使用说明.md) §4.5。非法值返回 400 字段错误，不保存也不替换运行时快照；配置只影响后续新任务/操作；任务启动参数和预签名 URL 使用提交时解析值，但终态产物证据检查使用当前 OSS 客户端与 Bucket。活动任务期间切换 OSS Bucket 可能导致旧任务产物校验失败，应视为当前限制。
 
 ```bash
 curl -X PUT "$BASE/api/v1/eci/runtime-config/advanced" \

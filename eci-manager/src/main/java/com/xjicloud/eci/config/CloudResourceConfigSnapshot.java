@@ -16,7 +16,9 @@ public record CloudResourceConfigSnapshot(
     /** OSS 分类运行时值。 */
     public record Oss(
             boolean enabled,
+            String publicEndpoint,
             String endpoint,
+            String autodlEndpoint,
             String region,
             String bucket,
             boolean pathStyleAccess,

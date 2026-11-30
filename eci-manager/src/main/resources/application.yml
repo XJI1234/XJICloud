@@ -73,6 +73,8 @@ eci:
   oss:
     enabled: ${ECI_OSS_ENABLED:false}
     endpoint: ${ECI_OSS_ENDPOINT:}
+    public-endpoint: ${ECI_OSS_PUBLIC_ENDPOINT:}
+    autodl-endpoint: ${ECI_OSS_AUTODL_ENDPOINT:}
     region: ${ECI_OSS_REGION:}
     bucket: ${ECI_OSS_BUCKET:}
     access-key: ${ECI_OSS_ACCESS_KEY:}

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -57,7 +58,7 @@ public class TaskStorageResolver {
             UUID taskId,
             TaskStorageRequest storage,
             Map<String, String> callerEnv) {
-        return resolveAndBuildEnv(taskId, storage, callerEnv, null);
+        return resolveAndBuildEnv(taskId, null, storage, callerEnv, null);
     }
 
     public Map<String, String> resolveAndBuildEnv(
@@ -65,11 +66,37 @@ public class TaskStorageResolver {
             TaskStorageRequest storage,
             Map<String, String> callerEnv,
             CloudResourceConfigSnapshot.Oss configSnapshot) {
+        return resolveAndBuildEnv(taskId, null, storage, callerEnv, configSnapshot);
+    }
+
+    /** 按本次训练 provider 选择 OSS endpoint；专用地址为空时回退公网。 */
+    public Map<String, String> resolveAndBuildEnv(
+            UUID taskId,
+            String provider,
+            TaskStorageRequest storage,
+            Map<String, String> callerEnv,
+            CloudResourceConfigSnapshot.Oss configSnapshot) {
         // 门控：未启用或缺少 endpoint/bucket 时直接 400。当前钥在活客户端上，不看 properties AK。
         boolean enabled = configSnapshot != null ? configSnapshot.enabled() : ossProperties.isEnabled();
-        String endpoint = configSnapshot != null ? configSnapshot.endpoint() : ossProperties.getEndpoint();
+        String publicEndpoint = configSnapshot != null
+                ? configSnapshot.publicEndpoint()
+                : ossProperties.resolvedPublicEndpoint();
+        String eciEndpoint = configSnapshot != null ? configSnapshot.endpoint() : ossProperties.getEndpoint();
+        String autodlEndpoint = configSnapshot != null
+                ? configSnapshot.autodlEndpoint()
+                : ossProperties.getAutodlEndpoint();
+        String endpoint = providerEndpoint(provider, publicEndpoint, eciEndpoint, autodlEndpoint);
         String region = configSnapshot != null ? configSnapshot.region() : ossProperties.getRegion();
         String bucket = configSnapshot != null ? configSnapshot.bucket() : ossProperties.getBucket();
+        boolean pathStyleAccess = configSnapshot != null
+                ? configSnapshot.pathStyleAccess()
+                : ossProperties.isPathStyleAccess();
+        int expirationMinutes = configSnapshot != null
+                ? configSnapshot.presignExpirationMinutes()
+                : ossProperties.getPresignExpirationMinutes();
+        if (expirationMinutes <= 0) {
+            expirationMinutes = ossProperties.getPresignExpirationMinutes();
+        }
         if (!enabled || !StringUtils.hasText(endpoint) || !StringUtils.hasText(bucket)) {
             throw new BusinessException("OSS 未启用或配置不完整，无法处理 storage 请求");
         }
@@ -100,11 +127,19 @@ public class TaskStorageResolver {
         String completionKey = outputKey + COMPLETION_KEY_SUFFIX;
         String completionPutUrl;
         List<WorkerImageItem> inputFiles;
-        try {
+        boolean scopedEndpoint = configSnapshot != null || !endpoint.equals(publicEndpoint);
+        try (OssStorageService.SigningScope ignored = scopedEndpoint
+                ? ossStorageService.withSigningEndpoint(
+                        endpoint,
+                        region,
+                        bucket,
+                        pathStyleAccess,
+                        expirationMinutes)
+                : null) {
             // contentType 签入 PUT URL；上传须带相同头
             putUrl = ossStorageService.presignPutUrl(outputKey, contentType);
             completionPutUrl = ossStorageService.presignPutUrl(completionKey, "application/json");
-            inputFiles = resolveInputFiles(storage.getInputKeys());
+            inputFiles = resolveInputFiles(storage.getInputKeys(), ossStorageService::presignGetUrl);
         } catch (IllegalStateException ex) {
             // 未建连 / 配置门控失败 → 业务 400，不暴露 SDK 栈
             throw new BusinessException("OSS 未就绪: " + ex.getMessage());
@@ -137,7 +172,22 @@ public class TaskStorageResolver {
         return env;
     }
 
-    private List<WorkerImageItem> resolveInputFiles(List<String> inputKeys) {
+    /** provider 专用 endpoint 为空时回退 public。 */
+    private static String providerEndpoint(
+            String provider,
+            String publicEndpoint,
+            String eciEndpoint,
+            String autodlEndpoint) {
+        if (!StringUtils.hasText(provider)) {
+            return publicEndpoint;
+        }
+        String dedicated = com.xjicloud.eci.provider.CloudProviders.AUTODL.equalsIgnoreCase(provider)
+                ? autodlEndpoint
+                : eciEndpoint;
+        return StringUtils.hasText(dedicated) ? dedicated.trim() : publicEndpoint;
+    }
+
+    private List<WorkerImageItem> resolveInputFiles(List<String> inputKeys, Function<String, String> getUrlSigner) {
         if (inputKeys == null || inputKeys.isEmpty()) {
             return List.of();
         }
@@ -150,7 +200,7 @@ public class TaskStorageResolver {
             items.add(new WorkerImageItem(
                     fileNameFromKey(ossKey),
                     ossKey,
-                    ossStorageService.presignGetUrl(ossKey)));
+                    getUrlSigner.apply(ossKey)));
         }
         return items;
     }

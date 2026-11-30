@@ -19,7 +19,7 @@ public record CloudResourceConfigDefinition(
     private static final List<CloudResourceConfigDefinition> ALL =
             Arrays.stream(CloudResourceConfigKey.values()).map(CloudResourceConfigDefinition::of).toList();
 
-    /** 集中目录：全部 15 项定义，顺序与配置键声明一致。 */
+    /** 集中目录：全部 17 项定义，顺序与配置键声明一致。 */
     public static List<CloudResourceConfigDefinition> all() {
         return ALL;
     }

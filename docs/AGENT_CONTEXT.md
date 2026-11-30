@@ -216,7 +216,7 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 **配置：** `services/backend/src/main/resources/application.yml`  
 关键前缀：`xjicloud.jwt` / `storage` / `oss` / `worker` / `eci-manager` / `admin` / `cors`
 
-**OSS 运行时配置：** 默认读 yml，管理员可通过 Admin API 写入 `system_config` 表并 `reloadClients()`。
+**OSS 运行时配置：** 默认读 yml，管理员可通过 Admin API 写入 `system_config` 表并 `reloadClients()`。`endpoint` 保持公网兼容语义，另有 `eciEndpoint`、`autodlEndpoint`；三者共享 Bucket、Region 和当前 OSS Access Credential，专用地址为空时回退公网。
 
 ---
 
