@@ -182,13 +182,17 @@ class OssAccessCredentialServiceTest {
     }
 
     private static OssRuntimeConfig runtimeConfigWithProviderEndpoints() {
-        OssRuntimeConfig config = mock(OssRuntimeConfig.class);
-        when(config.endpoint()).thenReturn(PUBLIC_ENDPOINT);
-        when(config.eciEndpoint()).thenReturn(ECI_ENDPOINT);
-        when(config.autodlEndpoint()).thenReturn(AUTODL_ENDPOINT);
-        when(config.region()).thenReturn("cn-hangzhou");
-        when(config.bucket()).thenReturn("shared-bucket");
-        return config;
+        return new OssRuntimeConfig(
+                PUBLIC_ENDPOINT,
+                ECI_ENDPOINT,
+                AUTODL_ENDPOINT,
+                "cn-hangzhou",
+                "shared-bucket",
+                "old-key",
+                "old-secret",
+                false,
+                1440
+        );
     }
 
     @Test
