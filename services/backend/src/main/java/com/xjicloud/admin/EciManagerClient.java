@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.admin.EciManagerCloudResourceConfigDtos.CloudResourceConfigView;
+import com.xjicloud.admin.dto.AutoDlConnectionDtos.AutoDlConnectionResponse;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.EciManagerProperties;
 import java.io.IOException;
@@ -121,6 +122,80 @@ public class EciManagerClient {
                 .header("X-Api-Key", properties.apiKey().trim())
                 .retrieve()
                 .body(String.class));
+    }
+
+    /** 从运行时配置读取 AutoDL API 地址。 */
+    public AutoDlConnectionResponse getAutodlConnection() {
+        return toAutodlConnection(getCloudResourceConfig());
+    }
+
+    /** 保存 AutoDL API 地址并通过 8081 运行时配置立即生效。 */
+    public AutoDlConnectionResponse saveAutodlConnection(String baseUrl) {
+        return toAutodlConnection(saveCloudResourceConfigSection(
+                "autodl",
+                Map.of("ECI_AUTODL_BASE_URL", baseUrl == null ? "" : baseUrl.trim())
+        ));
+    }
+
+    /** 将选用 Token 推送到 8081 当前 AutoDL 凭据。 */
+    public void putAutodlToken(String token) {
+        requireApiKey();
+        Map<String, String> body = Map.of("resource", "AUTODL", "token", token);
+        try {
+            String responseBody = restClient.put()
+                    .uri("/api/v1/eci/runtime-credentials")
+                    .header("X-Api-Key", properties.apiKey().trim())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(String.class);
+            validateSuccessBody(responseBody, "AUTODL", null, token);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (ResourceAccessException ex) {
+            throw new BusinessException("eci-manager 不可达", HttpStatus.BAD_GATEWAY);
+        } catch (RestClientResponseException ex) {
+            throw mapResponseException(ex, "AUTODL", null, token, false);
+        } catch (Exception ex) {
+            throw new BusinessException("eci-manager 不可达", HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    /** 使用已保存 Token 测通 AutoDL，并在响应中脱敏 Token。 */
+    public TestResult testAutodlToken(String token) {
+        requireApiKey();
+        Map<String, String> body = Map.of("resource", "AUTODL", "token", token);
+        try {
+            String responseBody = restClient.post()
+                    .uri("/api/v1/eci/runtime-credentials/test")
+                    .header("X-Api-Key", properties.apiKey().trim())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .body(String.class);
+            return parseTestResult(responseBody, "AUTODL", null, token);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (ResourceAccessException ex) {
+            throw new BusinessException("eci-manager 不可达", HttpStatus.BAD_GATEWAY);
+        } catch (RestClientResponseException ex) {
+            throw mapResponseException(ex, "AUTODL", null, token, true);
+        } catch (Exception ex) {
+            throw new BusinessException("eci-manager 不可达", HttpStatus.BAD_GATEWAY);
+        }
+    }
+
+    /** 从完整运行时配置视图中取出 AutoDL 地址。 */
+    private AutoDlConnectionResponse toAutodlConnection(CloudResourceConfigView view) {
+        if (view == null || view.autodl() == null || view.autodl().fields() == null) {
+            throw new BusinessException("eci-manager 返回的 AutoDL 配置不完整", HttpStatus.BAD_GATEWAY);
+        }
+        for (EciManagerCloudResourceConfigDtos.CloudResourceConfigField field : view.autodl().fields()) {
+            if ("ECI_AUTODL_BASE_URL".equals(field.key())) {
+                return new AutoDlConnectionResponse(field.value() == null ? "" : field.value());
+            }
+        }
+        throw new BusinessException("eci-manager 返回的 AutoDL 配置缺少 API 地址", HttpStatus.BAD_GATEWAY);
     }
 
     private void exchangePut(Map<String, String> body, String resource, String accessKeyId, String accessKeySecret) {

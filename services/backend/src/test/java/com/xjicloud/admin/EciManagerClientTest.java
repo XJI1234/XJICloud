@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xjicloud.admin.EciManagerCloudResourceConfigDtos.CloudResourceConfigField;
 import com.xjicloud.admin.EciManagerCloudResourceConfigDtos.CloudResourceConfigView;
+import com.xjicloud.admin.dto.AutoDlConnectionDtos.AutoDlConnectionResponse;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.EciManagerProperties;
 import java.lang.reflect.Method;
@@ -68,6 +69,79 @@ class EciManagerClientTest {
                 ));
 
         client.putRuntimeCredential("ECI_OPENAPI", "LTAItestkey0001", FAKE_SK);
+    }
+
+    /** GET AutoDL 连接必须读取 runtime-config 并返回 baseUrl。 */
+    @Test
+    void autodlConnectionReadsRuntimeConfigAndReturnsBaseUrl() {
+        String address = "https://autodl-private.example.test";
+        server.expect(MockRestRequestMatchers.requestTo("http://127.0.0.1:8081/api/v1/eci/runtime-config"))
+                .andExpect(MockRestRequestMatchers.method(HttpMethod.GET))
+                .andExpect(MockRestRequestMatchers.header("X-Api-Key", API_KEY))
+                .andRespond(MockRestResponseCreators.withSuccess(autodlConfigResponse(address), MediaType.APPLICATION_JSON));
+
+        AutoDlConnectionResponse response = client.getAutodlConnection();
+
+        assertEquals(address, response.baseUrl());
+    }
+
+    /** PUT AutoDL 连接必须写入 runtime-config/autodl 的唯一地址键。 */
+    @Test
+    void autodlConnectionSavesThroughRuntimeConfigAutodlSection() {
+        String address = "https://autodl-rotated.example.test";
+        server.expect(MockRestRequestMatchers.requestTo("http://127.0.0.1:8081/api/v1/eci/runtime-config/autodl"))
+                .andExpect(MockRestRequestMatchers.method(HttpMethod.PUT))
+                .andExpect(MockRestRequestMatchers.header("X-Api-Key", API_KEY))
+                .andExpect(MockRestRequestMatchers.content().json(
+                        "{\"ECI_AUTODL_BASE_URL\":\"" + address + "\"}"
+                ))
+                .andRespond(MockRestResponseCreators.withSuccess(autodlConfigResponse(address), MediaType.APPLICATION_JSON));
+
+        AutoDlConnectionResponse response = client.saveAutodlConnection(address);
+
+        assertEquals(address, response.baseUrl());
+    }
+
+    /** 选用 Token 必须发送到现有 runtime-credential Token 载荷。 */
+    @Test
+    void putAutodlTokenUsesRuntimeCredentialTokenPayload() {
+        String token = "autodl-token-client-1234";
+        server.expect(MockRestRequestMatchers.requestTo("http://127.0.0.1:8081/api/v1/eci/runtime-credentials"))
+                .andExpect(MockRestRequestMatchers.method(HttpMethod.PUT))
+                .andExpect(MockRestRequestMatchers.header("X-Api-Key", API_KEY))
+                .andExpect(MockRestRequestMatchers.content().json(
+                        "{\"resource\":\"AUTODL\",\"token\":\"" + token + "\"}"
+                ))
+                .andRespond(MockRestResponseCreators.withSuccess(
+                        "{\"success\":true,\"message\":null,\"data\":{}}",
+                        MediaType.APPLICATION_JSON
+                ));
+
+        client.putAutodlToken(token);
+    }
+
+    /** 测通已保存 Token 必须发送该 Token，并从详情中脱敏。 */
+    @Test
+    void testAutodlTokenUsesSavedTokenPayloadAndDoesNotReturnSecret() {
+        String token = "autodl-token-saved-5678";
+        server.expect(MockRestRequestMatchers.requestTo("http://127.0.0.1:8081/api/v1/eci/runtime-credentials/test"))
+                .andExpect(MockRestRequestMatchers.method(HttpMethod.POST))
+                .andExpect(MockRestRequestMatchers.header("X-Api-Key", API_KEY))
+                .andExpect(MockRestRequestMatchers.content().json(
+                        "{\"resource\":\"AUTODL\",\"token\":\"" + token + "\"}"
+                ))
+                .andRespond(MockRestResponseCreators.withSuccess(
+                        "{\"success\":true,\"message\":null,\"data\":{"
+                                + "\"resource\":\"AUTODL\",\"ok\":false,"
+                                + "\"accessKeyHint\":\"****\","
+                                + "\"detail\":\"denied " + token + "\"}}",
+                        MediaType.APPLICATION_JSON
+                ));
+
+        EciManagerClient.TestResult result = client.testAutodlToken(token);
+
+        assertFalse(result.ok());
+        assertFalse(result.detail().contains(token));
     }
 
     @Test
@@ -209,6 +283,22 @@ class EciManagerClientTest {
 
         assertFalse(result.detail().contains("LTAItestkey0001"));
         assertFalse(result.detail().contains(FAKE_SK));
+    }
+
+    /** 构造 8081 runtime-config 的 AutoDL 连接响应。 */
+    private static String autodlConfigResponse(String address) {
+        return """
+                {"success":true,"message":null,"data":{
+                  "network":{"id":"network","label":"网络","fields":[]},
+                  "oss":{"id":"oss","label":"OSS","fields":[]},
+                  "advanced":{"id":"advanced","label":"高级","fields":[]},
+                  "autodl":{"id":"autodl","label":"AutoDL","fields":[
+                    {"key":"ECI_AUTODL_BASE_URL","displayName":"API 地址","groupLabel":"",
+                     "value":"%s","source":"database","allowEmpty":true,
+                     "valueType":"URL","validationRule":"须为带协议和主机名的 URL"}
+                  ]}
+                }}
+                """.formatted(address);
     }
 
     @Test

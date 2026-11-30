@@ -49,6 +49,12 @@ public class CloudResourceConfigController {
         return ApiResponse.ok(CloudResourceConfigResponse.from(runtime.saveAdvanced(orEmpty(values))));
     }
 
+    @PutMapping("/autodl")
+    public ApiResponse<CloudResourceConfigResponse> putAutodl(
+            @RequestBody(required = false) Map<String, String> values) {
+        return ApiResponse.ok(CloudResourceConfigResponse.from(runtime.saveAutodl(orEmpty(values))));
+    }
+
     @DeleteMapping("/network")
     public ApiResponse<CloudResourceConfigResponse> deleteNetwork() {
         return ApiResponse.ok(CloudResourceConfigResponse.from(runtime.resetNetwork()));
@@ -62,6 +68,11 @@ public class CloudResourceConfigController {
     @DeleteMapping("/advanced")
     public ApiResponse<CloudResourceConfigResponse> deleteAdvanced() {
         return ApiResponse.ok(CloudResourceConfigResponse.from(runtime.resetAdvanced()));
+    }
+
+    @DeleteMapping("/autodl")
+    public ApiResponse<CloudResourceConfigResponse> deleteAutodl() {
+        return ApiResponse.ok(CloudResourceConfigResponse.from(runtime.resetAutodl()));
     }
 
     private static Map<String, String> orEmpty(Map<String, String> values) {

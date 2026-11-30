@@ -15,6 +15,6 @@ public class AutodlProviderConfig {
     @Bean
     public AutodlDeploymentProvider autodlDeploymentProvider(
             AutodlProperties properties, RuntimeCredentialService runtimeCredentials, ObjectMapper objectMapper) {
-        return new AutodlDeploymentProvider(properties.getBaseUrl(), runtimeCredentials::autodlToken, objectMapper);
+        return new AutodlDeploymentProvider(properties::getBaseUrl, runtimeCredentials::autodlToken, objectMapper);
     }
 }

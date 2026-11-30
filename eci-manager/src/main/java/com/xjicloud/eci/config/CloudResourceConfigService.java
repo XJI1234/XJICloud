@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.net.URI;
 import java.time.Instant;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -22,6 +23,8 @@ public class CloudResourceConfigService {
     private static final String SOURCE_DATABASE = "database";
     private static final String SOURCE_ENVIRONMENT = "environment";
     private static final String SOURCE_DEFAULT = "default";
+    private static final String AUTODL_BASE_URL_KEY = "ECI_AUTODL_BASE_URL";
+    private static final String AUTODL_BASE_URL_PROPERTY = "eci.autodl.base-url";
 
     private final CloudResourceConfigRepository repository;
     private final Environment environment;
@@ -54,7 +57,7 @@ public class CloudResourceConfigService {
         void close();
     }
 
-    /** 当前三个分类的不可变快照。 */
+    /** 当前云资源配置的不可变快照。 */
     public synchronized CloudResourceConfigSnapshot snapshot() {
         if (current == null) {
             current = toSnapshot(parseAll());
@@ -80,6 +83,28 @@ public class CloudResourceConfigService {
         return save(CloudResourceConfigKey.Category.ADVANCED, updates);
     }
 
+    /** 保存 AutoDL 连接地址；该分区独立于原三类通用配置。 */
+    @Transactional
+    public synchronized CloudResourceConfigSnapshot saveAutodl(Map<String, String> updates) {
+        for (String key : updates.keySet()) {
+            if (!AUTODL_BASE_URL_KEY.equals(key)) {
+                throw new BusinessException("当前分类不支持配置字段: " + key);
+            }
+        }
+        ParsedConfig candidate = parseAll();
+        if (updates.containsKey(AUTODL_BASE_URL_KEY)) {
+            String value = normalizeAutodlBaseUrl(updates.get(AUTODL_BASE_URL_KEY));
+            candidate = new ParsedConfig(candidate.values(), new AutodlResolved(value, SOURCE_DATABASE));
+            Instant now = Instant.now();
+            CloudResourceConfigEntity entity = repository.findById(AUTODL_BASE_URL_KEY)
+                    .orElseGet(() -> new CloudResourceConfigEntity(AUTODL_BASE_URL_KEY, value, now));
+            entity.setConfigValue(value);
+            entity.setUpdatedAt(now);
+            repository.save(entity);
+        }
+        return publishAfterCommit(toSnapshot(candidate));
+    }
+
     /** 删除网络分类的覆盖值并返回新快照。 */
     @Transactional
     public synchronized CloudResourceConfigSnapshot resetNetwork() {
@@ -98,6 +123,13 @@ public class CloudResourceConfigService {
         return reset(CloudResourceConfigKey.Category.ADVANCED);
     }
 
+    /** 删除 AutoDL 地址覆盖值并从环境变量或空默认值重新解析。 */
+    @Transactional
+    public synchronized CloudResourceConfigSnapshot resetAutodl() {
+        repository.deleteByConfigKeyIn(List.of(AUTODL_BASE_URL_KEY));
+        return publishAfterCommit(toSnapshot(parseAll()));
+    }
+
     private CloudResourceConfigSnapshot save(CloudResourceConfigKey.Category category, Map<String, String> updates) {
         List<CloudResourceConfigDefinition> definitions = CloudResourceConfigDefinition.inCategory(category);
         for (String key : updates.keySet()) {
@@ -105,11 +137,11 @@ public class CloudResourceConfigService {
                 throw new BusinessException("当前分类不支持配置字段: " + key);
             }
         }
-        Map<CloudResourceConfigKey, Resolved> candidate = parseAll();
+        ParsedConfig candidate = parseAll();
         for (CloudResourceConfigDefinition definition : CloudResourceConfigDefinition.inCategory(category)) {
             if (updates.containsKey(definition.key())) {
                 // 先把整个分类校验完，再写库，保存失败不留半套覆盖值。
-                candidate.put(definition.id(), new Resolved(
+                candidate.values().put(definition.id(), new Resolved(
                         CloudResourceConfigRules.parseAndValidate(definition, updates.get(definition.key())),
                         SOURCE_DATABASE));
             }
@@ -120,7 +152,7 @@ public class CloudResourceConfigService {
             if (!updates.containsKey(definition.key())) {
                 continue;
             }
-            String value = candidate.get(definition.id()).parsed().text();
+            String value = candidate.values().get(definition.id()).parsed().text();
             CloudResourceConfigEntity entity = repository.findById(definition.key())
                     .orElseGet(() -> new CloudResourceConfigEntity(definition.key(), value, now));
             entity.setConfigValue(value);
@@ -171,7 +203,7 @@ public class CloudResourceConfigService {
     }
 
     /** 数据库覆盖值 > 环境变量值 > 集中定义默认值。 */
-    private Map<CloudResourceConfigKey, Resolved> parseAll() {
+    private ParsedConfig parseAll() {
         Map<String, CloudResourceConfigEntity> persisted = new LinkedHashMap<>();
         repository.findAll().forEach(entity -> persisted.put(entity.getConfigKey(), entity));
 
@@ -195,10 +227,11 @@ public class CloudResourceConfigService {
             }
             resolved.put(definition.id(), new Resolved(CloudResourceConfigRules.parseAndValidate(definition, value), source));
         }
-        return resolved;
+        return new ParsedConfig(resolved, resolveAutodl(persisted));
     }
 
-    private CloudResourceConfigSnapshot toSnapshot(Map<CloudResourceConfigKey, Resolved> resolved) {
+    private CloudResourceConfigSnapshot toSnapshot(ParsedConfig parsed) {
+        Map<CloudResourceConfigKey, Resolved> resolved = parsed.values();
         Map<String, CloudResourceConfigSnapshot.ResolvedValue> values = new LinkedHashMap<>();
         for (CloudResourceConfigDefinition definition : CloudResourceConfigDefinition.all()) {
             Resolved item = resolved.get(definition.id());
@@ -226,6 +259,7 @@ public class CloudResourceConfigService {
                         resolved.get(CloudResourceConfigKey.CREATE_TIMEOUT_SEC).parsed().intValue(),
                         resolved.get(CloudResourceConfigKey.FAILURE_LOG_TAIL_LINES).parsed().intValue(),
                         resolved.get(CloudResourceConfigKey.FAILURE_LOG_GRACE_SEC).parsed().intValue()),
+                new CloudResourceConfigSnapshot.Autodl(parsed.autodl().baseUrl(), parsed.autodl().source()),
                 Map.copyOf(values));
     }
 
@@ -240,6 +274,39 @@ public class CloudResourceConfigService {
             return eciEndpoint.parsed().text();
         }
         return publicEndpoint.parsed().text();
+    /** AutoDL 地址使用独立存储键，保持原三类定义和接口字段数量不变。 */
+    private AutodlResolved resolveAutodl(Map<String, CloudResourceConfigEntity> persisted) {
+        CloudResourceConfigEntity entity = persisted.get(AUTODL_BASE_URL_KEY);
+        if (entity != null) {
+            return new AutodlResolved(normalizeAutodlBaseUrl(entity.getConfigValue()), SOURCE_DATABASE);
+        }
+        String environmentValue = environment.getProperty(AUTODL_BASE_URL_PROPERTY);
+        if (environmentValue == null) {
+            environmentValue = environment.getProperty(AUTODL_BASE_URL_KEY);
+        }
+        if (environmentValue != null) {
+            return new AutodlResolved(normalizeAutodlBaseUrl(environmentValue), SOURCE_ENVIRONMENT);
+        }
+        return new AutodlResolved("", SOURCE_DEFAULT);
+    }
+
+    /** 空地址表示保持未配置；非空值必须是带协议和主机名的 URL。 */
+    private static String normalizeAutodlBaseUrl(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        if (value.isEmpty()) {
+            return value;
+        }
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException("AutoDL API 地址：请输入有效的 URL");
+        }
+        if (uri.getScheme() == null || uri.getScheme().isBlank()
+                || uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new BusinessException("AutoDL API 地址：请输入有效的 URL");
+        }
+        return value;
     }
 
     private static String text(Map<CloudResourceConfigKey, Resolved> resolved, CloudResourceConfigKey key) {
@@ -248,5 +315,11 @@ public class CloudResourceConfigService {
 
     /** 单字段的解析结果和来源。 */
     private record Resolved(CloudResourceConfigRules.ParsedValue parsed, String source) {
+    }
+
+    private record AutodlResolved(String baseUrl, String source) {
+    }
+
+    private record ParsedConfig(Map<CloudResourceConfigKey, Resolved> values, AutodlResolved autodl) {
     }
 }

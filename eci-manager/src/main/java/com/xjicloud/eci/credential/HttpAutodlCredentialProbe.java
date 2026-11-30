@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.function.Supplier;
 
 /**
  * AutoDL 私有云弹性部署只读探针：POST {@value #DEPLOYMENT_LIST_PATH} 只列一页部署，不创建计费资源。
@@ -24,24 +25,30 @@ public class HttpAutodlCredentialProbe implements AutodlCredentialProbe {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
-    private final String baseUrl;
+    private final Supplier<String> baseUrlSupplier;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
 
     public HttpAutodlCredentialProbe(String baseUrl, ObjectMapper objectMapper) {
-        this.baseUrl = baseUrl == null ? "" : baseUrl.trim();
+        this(() -> baseUrl, objectMapper);
+    }
+
+    public HttpAutodlCredentialProbe(Supplier<String> baseUrlSupplier, ObjectMapper objectMapper) {
+        this.baseUrlSupplier = baseUrlSupplier == null ? () -> "" : baseUrlSupplier;
         this.objectMapper = objectMapper;
         this.httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
     }
 
     @Override
     public void probeToken(String token) {
+        String configuredBaseUrl = baseUrlSupplier.get();
+        String baseUrl = configuredBaseUrl == null ? "" : configuredBaseUrl.trim();
         if (baseUrl.isEmpty()) {
             throw new IllegalStateException("AutoDL 服务地址未配置，不能测通");
         }
         HttpResponse<String> response;
         try {
-            response = httpClient.send(listRequest(token), HttpResponse.BodyHandlers.ofString());
+            response = httpClient.send(listRequest(baseUrl, token), HttpResponse.BodyHandlers.ofString());
         } catch (IOException ex) {
             throw new IllegalStateException("AutoDL 连接失败，请检查服务地址与网络: " + ex.getMessage(), ex);
         } catch (InterruptedException ex) {
@@ -58,7 +65,7 @@ public class HttpAutodlCredentialProbe implements AutodlCredentialProbe {
         requireSuccessCode(response.body(), token);
     }
 
-    private HttpRequest listRequest(String token) {
+    private HttpRequest listRequest(String baseUrl, String token) {
         String url = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         return HttpRequest.newBuilder(URI.create(url + DEPLOYMENT_LIST_PATH))
                 .timeout(REQUEST_TIMEOUT)

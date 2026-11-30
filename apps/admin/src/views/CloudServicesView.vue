@@ -2,15 +2,24 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ApiError } from '@/stores/auth'
 import {
+  createAutoDlToken,
   createEciAccessCredential,
+  deleteAutoDlToken,
   deleteEciAccessCredential,
+  fetchAutoDlConnection,
+  fetchAutoDlTokens,
   fetchCloudResourceConfig,
   fetchEciAccessCredentials,
+  renameAutoDlToken,
   renameEciAccessCredential,
   resetCloudResourceConfigSection,
+  saveAutoDlConnection,
   saveCloudResourceConfigSection,
+  selectAutoDlToken,
   selectEciAccessCredential,
+  testSavedAutoDlToken,
   testSavedEciAccessCredential,
+  type AutoDlTokenResponse,
   type CloudResourceConfigField,
   type CloudResourceConfigResponse,
   type CloudResourceConfigSectionId,
@@ -18,6 +27,7 @@ import {
 } from '@/api/adminClient'
 
 type EciConfigSectionId = Exclude<CloudResourceConfigSectionId, 'oss'>
+type CloudServiceTab = 'eci' | 'autodl'
 type ConfigFeedback = { message: string } | { error: string }
 type ConfigState = {
   fields: CloudResourceConfigField[]
@@ -40,6 +50,20 @@ const credentialPending = ref(false)
 const credentialsError = ref('')
 const credentialMessage = ref('')
 const testResults = reactive<Record<string, string>>({})
+
+const activeService = ref<CloudServiceTab>('eci')
+const autoDlConnectionUrl = ref('')
+const autoDlConnectionLoading = ref(true)
+const autoDlConnectionPending = ref(false)
+const autoDlConnectionError = ref('')
+const autoDlConnectionMessage = ref('')
+const autoDlTokenForm = reactive({ name: '', token: '' })
+const autoDlTokens = ref<AutoDlTokenResponse[]>([])
+const autoDlTokensLoading = ref(true)
+const autoDlTokenPending = ref(false)
+const autoDlTokensError = ref('')
+const autoDlTokenMessage = ref('')
+const autoDlTestResults = reactive<Record<string, string>>({})
 
 const configLoading = ref(true)
 const configError = ref('')
@@ -74,6 +98,8 @@ let configSaveQueue: Promise<void> = Promise.resolve()
 onMounted(() => {
   void loadCredentials()
   void loadCloudResourceConfig()
+  void loadAutoDlConnection()
+  void loadAutoDlTokens()
 })
 
 /** 加载 ECI 凭据列表并保持脱敏展示。 */
@@ -312,6 +338,161 @@ function queueConfigReset(section: EciConfigSectionId) {
   })
 }
 
+/** 刷新当前云服务标签的数据。 */
+function refreshActiveService() {
+  if (activeService.value === 'eci') {
+    void loadCredentials()
+    void loadCloudResourceConfig()
+    return
+  }
+  void loadAutoDlConnection()
+  void loadAutoDlTokens()
+}
+
+/** 读取 8081 当前生效的 AutoDL API 地址。 */
+async function loadAutoDlConnection() {
+  autoDlConnectionLoading.value = true
+  autoDlConnectionError.value = ''
+  try {
+    const response = await fetchAutoDlConnection()
+    autoDlConnectionUrl.value = response.baseUrl
+  } catch (error) {
+    autoDlConnectionError.value = `读取 AutoDL Cloud Connection 失败：${errorText(error, '请求失败')}`
+  } finally {
+    autoDlConnectionLoading.value = false
+  }
+}
+
+/** 保存 AutoDL API 地址并由 8081 立即用于后续调用。 */
+async function saveConnectionAddress() {
+  if (autoDlConnectionPending.value) return
+  autoDlConnectionPending.value = true
+  autoDlConnectionMessage.value = ''
+  autoDlConnectionError.value = ''
+  try {
+    const response = await saveAutoDlConnection(autoDlConnectionUrl.value.trim())
+    autoDlConnectionUrl.value = response.baseUrl
+    autoDlConnectionMessage.value = 'AutoDL Cloud Connection 已保存并立即生效'
+  } catch (error) {
+    autoDlConnectionError.value = errorText(error, '保存 AutoDL Cloud Connection 失败')
+  } finally {
+    autoDlConnectionPending.value = false
+  }
+}
+
+/** 加载 AutoDL 独立 Token 列表并保持脱敏展示。 */
+async function loadAutoDlTokens() {
+  autoDlTokensLoading.value = true
+  autoDlTokensError.value = ''
+  try {
+    const response = await fetchAutoDlTokens()
+    applyAutoDlTokens(response.currentId, response.items)
+  } catch (error) {
+    autoDlTokens.value = []
+    autoDlTokensError.value = `读取 AutoDL Token 失败：${errorText(error, '请求失败')}`
+  } finally {
+    autoDlTokensLoading.value = false
+  }
+}
+
+/** 更新 AutoDL Token 列表和当前选用状态。 */
+function applyAutoDlTokens(currentId: string | null, items: AutoDlTokenResponse[]) {
+  autoDlTokens.value = items.map((item) => ({ ...item, current: item.id === currentId }))
+}
+
+/** 新增 AutoDL Token，但由管理员显式选用。 */
+async function addAutoDlToken() {
+  if (autoDlTokenPending.value) return
+  autoDlTokenPending.value = true
+  autoDlTokenMessage.value = ''
+  autoDlTokensError.value = ''
+  try {
+    await createAutoDlToken({
+      name: autoDlTokenForm.name.trim(),
+      token: autoDlTokenForm.token.trim(),
+    })
+    autoDlTokenForm.name = ''
+    autoDlTokenForm.token = ''
+    await loadAutoDlTokens()
+    autoDlTokenMessage.value = 'AutoDL Token 已新增，请在列表中选用'
+  } catch (error) {
+    autoDlTokensError.value = errorText(error, '新增 AutoDL Token 失败')
+  } finally {
+    autoDlTokenPending.value = false
+  }
+}
+
+/** 选用 AutoDL Token 并立即热更新 8081。 */
+async function selectAutoDlTokenItem(item: AutoDlTokenResponse) {
+  if (item.current || autoDlTokenPending.value) return
+  autoDlTokenPending.value = true
+  autoDlTokenMessage.value = ''
+  autoDlTokensError.value = ''
+  try {
+    await selectAutoDlToken(item.id)
+    await loadAutoDlTokens()
+    autoDlTokenMessage.value = 'AutoDL Token 已选用并立即生效'
+  } catch (error) {
+    autoDlTokensError.value = errorText(error, '选用 AutoDL Token 失败')
+  } finally {
+    autoDlTokenPending.value = false
+  }
+}
+
+/** 仅修改 AutoDL Token 名称。 */
+async function renameAutoDlTokenItem(item: AutoDlTokenResponse) {
+  const nextName = window.prompt('新的 AutoDL Token 名称', item.name)?.trim()
+  if (!nextName || nextName === item.name) return
+  autoDlTokenPending.value = true
+  autoDlTokenMessage.value = ''
+  autoDlTokensError.value = ''
+  try {
+    await renameAutoDlToken(item.id, nextName)
+    await loadAutoDlTokens()
+    autoDlTokenMessage.value = 'AutoDL Token 名称已更新'
+  } catch (error) {
+    autoDlTokensError.value = errorText(error, '修改 AutoDL Token 名称失败')
+  } finally {
+    autoDlTokenPending.value = false
+  }
+}
+
+/** 使用已保存 Token 测通 AutoDL，页面只展示脱敏结果。 */
+async function testAutoDlTokenItem(item: AutoDlTokenResponse) {
+  if (autoDlTokenPending.value) return
+  autoDlTokenPending.value = true
+  autoDlTokenMessage.value = ''
+  autoDlTokensError.value = ''
+  delete autoDlTestResults[item.id]
+  try {
+    const result = await testSavedAutoDlToken(item.id)
+    autoDlTestResults[item.id] = `${result.ok ? '测通通过' : '测通未通过'}：${result.detail || result.tokenHint}`
+    if (!result.ok) autoDlTokensError.value = autoDlTestResults[item.id]
+  } catch (error) {
+    autoDlTokensError.value = errorText(error, 'AutoDL Token 测通失败')
+  } finally {
+    autoDlTokenPending.value = false
+  }
+}
+
+/** 删除非当前 AutoDL Token，当前项由后端再次保护。 */
+async function deleteAutoDlTokenItem(item: AutoDlTokenResponse) {
+  if (item.current || !window.confirm(`确认删除 AutoDL Token「${item.name}」？`)) return
+  autoDlTokenPending.value = true
+  autoDlTokenMessage.value = ''
+  autoDlTokensError.value = ''
+  try {
+    await deleteAutoDlToken(item.id)
+    delete autoDlTestResults[item.id]
+    await loadAutoDlTokens()
+    autoDlTokenMessage.value = 'AutoDL Token 已删除'
+  } catch (error) {
+    autoDlTokensError.value = errorText(error, '删除 AutoDL Token 失败')
+  } finally {
+    autoDlTokenPending.value = false
+  }
+}
+
 /** 格式化凭据更新时间。 */
 function formatTime(value: string) {
   const date = new Date(value)
@@ -333,18 +514,40 @@ function errorText(error: unknown, fallback: string) {
         <h2 class="admin-page-title">云服务</h2>
         <p>按云服务管理访问凭据和运行配置。OSS 配置位于独立页面。</p>
       </div>
-      <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialsLoading || configLoading" @click="loadCredentials(); loadCloudResourceConfig()">
+      <button
+        class="cloud-btn cloud-btn--ghost"
+        type="button"
+        :disabled="activeService === 'eci' ? credentialsLoading || configLoading : autoDlConnectionLoading || autoDlTokensLoading"
+        @click="refreshActiveService"
+      >
         刷新
       </button>
     </header>
 
     <nav class="cloud-service-tabs" aria-label="云服务">
-      <button class="cloud-service-tab is-active" type="button" role="tab" aria-selected="true">
+      <button
+        class="cloud-service-tab"
+        :class="{ 'is-active': activeService === 'eci' }"
+        type="button"
+        role="tab"
+        :aria-selected="activeService === 'eci'"
+        @click="activeService = 'eci'"
+      >
         阿里云 ECI
+      </button>
+      <button
+        class="cloud-service-tab"
+        :class="{ 'is-active': activeService === 'autodl' }"
+        type="button"
+        role="tab"
+        :aria-selected="activeService === 'autodl'"
+        @click="activeService = 'autodl'"
+      >
+        AutoDL
       </button>
     </nav>
 
-    <section class="cloud-service-panel" role="tabpanel" aria-label="阿里云 ECI">
+    <section v-if="activeService === 'eci'" class="cloud-service-panel" role="tabpanel" aria-label="阿里云 ECI">
       <div class="cloud-service-summary">
         <div>
           <h3>Aliyun ECI</h3>
@@ -505,6 +708,158 @@ function errorText(error: unknown, fallback: string) {
           </div>
         </section>
       </template>
+    </section>
+
+    <section v-else class="cloud-service-panel" role="tabpanel" aria-label="AutoDL">
+      <div class="cloud-service-summary">
+        <div>
+          <h3>AutoDL</h3>
+          <p>Cloud Connection 与 Token 独立管理；列表只显示脱敏 Token。</p>
+        </div>
+        <span class="badge badge--success">独立 Token</span>
+      </div>
+
+      <section class="admin-card cloud-service-card">
+        <div class="cloud-service-section-heading">
+          <div>
+            <h4>Cloud Connection</h4>
+            <p>保存后 8081 后续测通和 Provider 调用立即使用新地址。</p>
+          </div>
+        </div>
+
+        <form class="admin-form eci-add-form" @submit.prevent="saveConnectionAddress">
+          <label class="admin-field">
+            <span>私有云 API 地址</span>
+            <input
+              v-model="autoDlConnectionUrl"
+              class="admin-input"
+              type="url"
+              autocomplete="off"
+              placeholder="https://autodl-private.example.com"
+              :disabled="autoDlConnectionLoading || autoDlConnectionPending"
+            />
+          </label>
+          <div class="admin-actions">
+            <button
+              class="cloud-btn cloud-btn--primary"
+              type="submit"
+              :disabled="autoDlConnectionLoading || autoDlConnectionPending"
+            >
+              {{ autoDlConnectionPending ? '保存中…' : '保存连接' }}
+            </button>
+          </div>
+        </form>
+
+        <p v-if="autoDlConnectionLoading" class="cloud-service-state">正在加载 AutoDL Cloud Connection…</p>
+        <p v-if="autoDlConnectionMessage" aria-live="polite">{{ autoDlConnectionMessage }}</p>
+        <p v-if="autoDlConnectionError" class="error-text" role="alert">{{ autoDlConnectionError }}</p>
+      </section>
+
+      <section class="admin-card cloud-service-card">
+        <div class="cloud-service-section-heading">
+          <div>
+            <h4>AutoDL Tokens</h4>
+            <p>当前 Token 不可删除，轮换请新增后选用。</p>
+          </div>
+        </div>
+
+        <form class="admin-form eci-add-form" @submit.prevent="addAutoDlToken">
+          <label class="admin-field">
+            <span>名称</span>
+            <input
+              v-model="autoDlTokenForm.name"
+              class="admin-input"
+              type="text"
+              maxlength="128"
+              placeholder="例如 AutoDL Primary"
+            />
+          </label>
+          <label class="admin-field">
+            <span>Token</span>
+            <input
+              v-model="autoDlTokenForm.token"
+              class="admin-input"
+              type="password"
+              autocomplete="new-password"
+              maxlength="512"
+            />
+          </label>
+          <div class="admin-actions">
+            <button class="cloud-btn cloud-btn--primary" type="submit" :disabled="autoDlTokenPending">
+              {{ autoDlTokenPending ? '处理中…' : '新增 Token' }}
+            </button>
+          </div>
+        </form>
+
+        <p v-if="autoDlTokenMessage" aria-live="polite">{{ autoDlTokenMessage }}</p>
+        <p v-if="autoDlTokensError" class="error-text" role="alert">{{ autoDlTokensError }}</p>
+
+        <div v-if="autoDlTokensLoading" class="cloud-service-state">正在加载 AutoDL Token…</div>
+        <div v-else-if="autoDlTokens.length" class="eci-table-wrap">
+          <table class="admin-table eci-table">
+            <thead>
+              <tr>
+                <th>名称</th>
+                <th>脱敏值</th>
+                <th>当前</th>
+                <th>更新时间</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in autoDlTokens" :key="item.id">
+                <td>{{ item.name }}</td>
+                <td><code>{{ item.tokenHint }}</code></td>
+                <td>
+                  <span v-if="item.current" class="badge badge--success">当前</span>
+                  <span v-else class="cloud-service-muted">非当前</span>
+                </td>
+                <td>{{ formatTime(item.updatedAt) }}</td>
+                <td>
+                  <div class="eci-row-actions">
+                    <button
+                      class="cloud-btn cloud-btn--ghost"
+                      type="button"
+                      :disabled="autoDlTokenPending || item.current"
+                      @click="selectAutoDlTokenItem(item)"
+                    >
+                      选用
+                    </button>
+                    <button
+                      class="cloud-btn cloud-btn--ghost"
+                      type="button"
+                      :disabled="autoDlTokenPending"
+                      @click="testAutoDlTokenItem(item)"
+                    >
+                      测通
+                    </button>
+                    <button
+                      class="cloud-btn cloud-btn--ghost"
+                      type="button"
+                      :disabled="autoDlTokenPending"
+                      @click="renameAutoDlTokenItem(item)"
+                    >
+                      改名
+                    </button>
+                    <button
+                      class="cloud-btn cloud-btn--danger"
+                      type="button"
+                      :disabled="autoDlTokenPending || item.current"
+                      @click="deleteAutoDlTokenItem(item)"
+                    >
+                      删除
+                    </button>
+                  </div>
+                  <p v-if="autoDlTestResults[item.id]" class="eci-test-detail">
+                    {{ autoDlTestResults[item.id] }}
+                  </p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="cloud-service-empty">暂无 AutoDL Token。</p>
+      </section>
     </section>
   </div>
 </template>
