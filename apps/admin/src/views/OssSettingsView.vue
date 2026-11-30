@@ -37,6 +37,7 @@ const configPending = ref(false)
 const credentialPending = ref(false)
 const testResults = reactive<Record<string, string>>({})
 
+/** 页面加载时拉取 OSS 配置与凭据。 */
 onMounted(() => {
   void loadPage()
 })

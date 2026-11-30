@@ -81,6 +81,7 @@ const configState = reactive<Record<EciConfigSectionId, ConfigState>>({
   network: { fields: [], label: '', values: {}, dirty: {}, fieldErrors: {}, feedback: null, pending: false },
   advanced: { fields: [], label: '', values: {}, dirty: {}, fieldErrors: {}, feedback: null, pending: false },
 })
+/** 汇总 ECI 配置分段和网络字段。 */
 const configSections = computed<{ id: EciConfigSectionId; title: string; fields: CloudResourceConfigField[] }[]>(() => [
   {
     id: 'network',
@@ -89,6 +90,7 @@ const configSections = computed<{ id: EciConfigSectionId; title: string; fields:
   },
   { id: 'advanced', title: configState.advanced.label, fields: [] },
 ])
+/** 按分组标签归并高级配置字段。 */
 const advancedGroups = computed(() => {
   const grouped: { label: string; fields: CloudResourceConfigField[] }[] = []
   for (const field of configState.advanced.fields) {
@@ -105,6 +107,7 @@ const booleanOptions = [
 ]
 let configSaveQueue: Promise<void> = Promise.resolve()
 
+/** 页面加载时拉取云服务相关数据。 */
 onMounted(() => {
   void loadCredentials()
   void loadCloudResourceConfig()
