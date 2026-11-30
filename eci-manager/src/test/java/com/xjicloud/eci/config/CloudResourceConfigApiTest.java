@@ -1,5 +1,7 @@
 package com.xjicloud.eci.config;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.eci.credential.AliyunResource;
 import com.xjicloud.eci.credential.RuntimeCredentialService;
 import com.xjicloud.eci.oss.OssStorageService;
@@ -32,7 +34,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "eci.api-key=test-api-key",
         "eci.console.open-browser=false",
         "ECI_OSS_ENABLED=true",
+        "eci.oss.endpoint=https://oss-cn-hangzhou.aliyuncs.com",
+        "ECI_OSS_PUBLIC_ENDPOINT=https://oss-cn-hangzhou.aliyuncs.com",
         "ECI_OSS_ENDPOINT=https://oss-cn-hangzhou-internal.aliyuncs.com",
+        "ECI_OSS_AUTODL_ENDPOINT=https://autodl-oss.example.com",
         "ECI_OSS_REGION=cn-hangzhou",
         "ECI_OSS_BUCKET=env-bucket",
         "ECI_CREATE_TIMEOUT_SEC=600",
@@ -63,6 +68,9 @@ class CloudResourceConfigApiTest {
 
     @Autowired
     private CloudResourceConfigRepository repository;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     private int startupCreateTimeoutSec;
     private String startupOssBucket;
@@ -100,7 +108,7 @@ class CloudResourceConfigApiTest {
                 .andExpect(jsonPath("$.data.network.fields[0].displayName").value("地域"))
                 .andExpect(jsonPath("$.data.network.fields[0].value").value("cn-hangzhou"))
                 .andExpect(jsonPath("$.data.network.fields[0].source").value("default"))
-                .andExpect(jsonPath("$.data.oss.fields.length()").value(6))
+                .andExpect(jsonPath("$.data.oss.fields.length()").value(8))
                 .andExpect(jsonPath("$.data.oss.fields[0].key").value("ECI_OSS_ENABLED"))
                 .andExpect(jsonPath("$.data.oss.fields[0].value").value("true"))
                 .andExpect(jsonPath("$.data.oss.fields[0].source").value("environment"))
@@ -169,9 +177,46 @@ class CloudResourceConfigApiTest {
                 .isEqualTo("LTAIseedoss01");
 
         String url = ossStorageService.presignPutUrl("datasets/test/a.txt", "text/plain");
-        assertThat(url).contains("api-bucket").contains("X-Amz-Expires=1800");
+        assertThat(url)
+                .contains("api-bucket")
+                .contains("oss-cn-hangzhou.aliyuncs.com")
+                .doesNotContain("oss-cn-hangzhou-internal.aliyuncs.com")
+                .contains("X-Amz-Expires=1800");
         assertThat(repository.findAll())
                 .noneMatch(entity -> entity.getConfigKey().toLowerCase().contains("access"));
+    }
+
+    @Test
+    void putOssAcceptsAndReturnsPublicEciAndAutodlEndpoints() throws Exception {
+        MvcResult result = mockMvc.perform(put(PATH + "/oss")
+                        .header("X-Api-Key", API_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "ECI_OSS_PUBLIC_ENDPOINT":"https://public-oss.example.com",
+                                  "ECI_OSS_ENDPOINT":"https://eci-oss.internal.example.com",
+                                  "ECI_OSS_AUTODL_ENDPOINT":"https://autodl-oss.example.com"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.oss.fields.length()").value(8))
+                .andReturn();
+
+        assertThat(ossFieldValue(result, "ECI_OSS_PUBLIC_ENDPOINT"))
+                .isEqualTo("https://public-oss.example.com");
+        assertThat(ossFieldValue(result, "ECI_OSS_ENDPOINT"))
+                .isEqualTo("https://eci-oss.internal.example.com");
+        assertThat(ossFieldValue(result, "ECI_OSS_AUTODL_ENDPOINT"))
+                .isEqualTo("https://autodl-oss.example.com");
+        assertThat(ossFieldSource(result, "ECI_OSS_PUBLIC_ENDPOINT")).isEqualTo("database");
+        assertThat(ossFieldSource(result, "ECI_OSS_ENDPOINT")).isEqualTo("database");
+        assertThat(ossFieldSource(result, "ECI_OSS_AUTODL_ENDPOINT")).isEqualTo("database");
+
+        String url = ossStorageService.presignPutUrl("datasets/test/a.txt", "text/plain");
+        assertThat(url)
+                .contains("public-oss.example.com")
+                .doesNotContain("eci-oss.internal.example.com")
+                .doesNotContain("autodl-oss.example.com");
     }
 
     @Test
@@ -309,5 +354,24 @@ class CloudResourceConfigApiTest {
     private void deleteSection(String section) throws Exception {
         mockMvc.perform(delete(PATH + "/" + section).header("X-Api-Key", API_KEY))
                 .andExpect(status().isOk());
+    }
+
+    private String ossFieldValue(MvcResult result, String key) throws Exception {
+        return ossField(result, key).path("value").asText();
+    }
+
+    private String ossFieldSource(MvcResult result, String key) throws Exception {
+        return ossField(result, key).path("source").asText();
+    }
+
+    private JsonNode ossField(MvcResult result, String key) throws Exception {
+        JsonNode fields = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("oss").path("fields");
+        for (JsonNode field : fields) {
+            if (key.equals(field.path("key").asText())) {
+                return field;
+            }
+        }
+        throw new AssertionError("OSS 字段缺失: " + key);
     }
 }

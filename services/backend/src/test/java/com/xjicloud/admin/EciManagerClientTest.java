@@ -306,32 +306,42 @@ class EciManagerClientTest {
     }
 
     @Test
-    void saveCloudResourceConfigSectionSendsTextValuesWithApiKey() {
+    void saveCloudResourceConfigSectionForwardsProviderSpecificOssEndpoints() {
         server.expect(MockRestRequestMatchers.requestTo("http://127.0.0.1:8081/api/v1/eci/runtime-config/oss"))
                 .andExpect(MockRestRequestMatchers.method(HttpMethod.PUT))
                 .andExpect(MockRestRequestMatchers.header("X-Api-Key", API_KEY))
                 .andExpect(MockRestRequestMatchers.content().json(
                         """
-                        {"ECI_OSS_ENABLED":"true","ECI_OSS_PRESIGN_EXPIRATION_MINUTES":"1440"}
+                        {
+                          "ECI_OSS_PUBLIC_ENDPOINT":"https://public-oss.example.com",
+                          "ECI_OSS_ENDPOINT":"https://eci-oss.internal.example.com",
+                          "ECI_OSS_AUTODL_ENDPOINT":"https://autodl-oss.example.com"
+                        }
                         """
                 ))
                 .andRespond(MockRestResponseCreators.withSuccess(
                         """
-                        {"success":true,"message":null,"data":{"network":{"id":"network","label":"网络","fields":[]},"oss":{"id":"oss","label":"OSS","fields":[{"key":"ECI_OSS_ENABLED","displayName":"启用 OSS","groupLabel":"","value":"true","source":"database","allowEmpty":false,"valueType":"BOOLEAN","validationRule":"只能填写 true 或 false"},{"key":"ECI_OSS_PRESIGN_EXPIRATION_MINUTES","displayName":"预签名 URL 有效期（分钟）","groupLabel":"","value":"1440","source":"database","allowEmpty":false,"valueType":"POSITIVE_INTEGER","validationRule":"必须是大于 0 的整数"}]},"advanced":{"id":"advanced","label":"高级","fields":[]}}}
+                        {"success":true,"message":null,"data":{"network":{"id":"network","label":"网络","fields":[]},"oss":{"id":"oss","label":"OSS","fields":[{"key":"ECI_OSS_PUBLIC_ENDPOINT","displayName":"公网 OSS 地址","groupLabel":"","value":"https://public-oss.example.com","source":"database","allowEmpty":false,"valueType":"URL","validationRule":"须为带协议和主机名的 URL"},{"key":"ECI_OSS_ENDPOINT","displayName":"ECI 内网 OSS 地址","groupLabel":"","value":"https://eci-oss.internal.example.com","source":"database","allowEmpty":true,"valueType":"URL","validationRule":"须为带协议和主机名的 URL"},{"key":"ECI_OSS_AUTODL_ENDPOINT","displayName":"AutoDL OSS 地址","groupLabel":"","value":"https://autodl-oss.example.com","source":"database","allowEmpty":true,"valueType":"URL","validationRule":"须为带协议和主机名的 URL"}]},"advanced":{"id":"advanced","label":"高级","fields":[]}}}
                         """,
                         MediaType.APPLICATION_JSON
                 ));
 
         CloudResourceConfigView view = client.saveCloudResourceConfigSection(
                 "oss",
-                Map.of("ECI_OSS_ENABLED", "true", "ECI_OSS_PRESIGN_EXPIRATION_MINUTES", "1440")
+                Map.of(
+                        "ECI_OSS_PUBLIC_ENDPOINT", "https://public-oss.example.com",
+                        "ECI_OSS_ENDPOINT", "https://eci-oss.internal.example.com",
+                        "ECI_OSS_AUTODL_ENDPOINT", "https://autodl-oss.example.com"
+                )
         );
 
         assertEquals("oss", view.oss().id());
-        assertEquals("true", view.oss().fields().get(0).value());
+        assertEquals("https://public-oss.example.com", view.oss().fields().get(0).value());
         assertEquals("database", view.oss().fields().get(0).source());
-        assertEquals("1440", view.oss().fields().get(1).value());
+        assertEquals("https://eci-oss.internal.example.com", view.oss().fields().get(1).value());
         assertEquals("database", view.oss().fields().get(1).source());
+        assertEquals("https://autodl-oss.example.com", view.oss().fields().get(2).value());
+        assertEquals("database", view.oss().fields().get(2).source());
     }
 
     @Test

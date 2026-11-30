@@ -6,9 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -26,15 +27,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 
 class OssAccessCredentialServiceTest {
 
     private static final String FAKE_AK = "LTAItestkey0001";
     private static final String FAKE_SK = "test-secret-value-not-real";
+    private static final String PUBLIC_ENDPOINT = "https://public-oss.example.com";
+    private static final String ECI_ENDPOINT = "https://eci-oss.internal.example.com";
+    private static final String AUTODL_ENDPOINT = "https://autodl-oss.example.com";
 
     private CloudAccessKeyRepository repository;
     private SystemConfigRepository systemConfigRepository;
@@ -153,24 +157,20 @@ class OssAccessCredentialServiceTest {
         UUID id = UUID.randomUUID();
         CloudAccessKey key = ossKey(id, "platform", FAKE_AK, FAKE_SK);
         when(repository.findById(id)).thenReturn(Optional.of(key));
-        when(ossStorageService.getRuntimeConfig()).thenReturn(new OssRuntimeConfig(
-                "https://oss-cn-hangzhou.aliyuncs.com",
-                "cn-hangzhou",
-                "shared-bucket",
-                "old-key",
-                "old-secret",
-                false,
-                1440
-        ));
+        when(ossStorageService.getRuntimeConfig()).thenReturn(runtimeConfigWithProviderEndpoints());
         when(systemConfigRepository.save(any(SystemConfig.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         var response = service.select(id);
 
         verify(ossStorageService).applyCredential(FAKE_AK, FAKE_SK);
         verify(eciManagerClient).saveCloudResourceConfigSection("oss", Map.of(
+                "ECI_OSS_PUBLIC_ENDPOINT", PUBLIC_ENDPOINT,
+                "ECI_OSS_ENDPOINT", ECI_ENDPOINT,
+                "ECI_OSS_AUTODL_ENDPOINT", AUTODL_ENDPOINT,
                 "ECI_OSS_BUCKET", "shared-bucket",
                 "ECI_OSS_REGION", "cn-hangzhou"
         ));
+        verify(eciManagerClient, times(1)).putRuntimeCredential(anyString(), anyString(), anyString());
         verify(eciManagerClient).putRuntimeCredential("OSS", FAKE_AK, FAKE_SK);
         ArgumentCaptor<SystemConfig> config = ArgumentCaptor.forClass(SystemConfig.class);
         verify(systemConfigRepository).save(config.capture());
@@ -179,6 +179,16 @@ class OssAccessCredentialServiceTest {
         assertTrue(response.current());
         assertTrue(response.sync().ok());
         assertEquals(FAKE_SK, key.getSecret());
+    }
+
+    private static OssRuntimeConfig runtimeConfigWithProviderEndpoints() {
+        OssRuntimeConfig config = mock(OssRuntimeConfig.class);
+        when(config.endpoint()).thenReturn(PUBLIC_ENDPOINT);
+        when(config.eciEndpoint()).thenReturn(ECI_ENDPOINT);
+        when(config.autodlEndpoint()).thenReturn(AUTODL_ENDPOINT);
+        when(config.region()).thenReturn("cn-hangzhou");
+        when(config.bucket()).thenReturn("shared-bucket");
+        return config;
     }
 
     @Test

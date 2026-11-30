@@ -43,6 +43,8 @@ class CloudResourceConfigDefaultProjectionTest {
             "ECI_SECURITY_GROUP_ID",
             "ECI_OSS_ENABLED",
             "ECI_OSS_ENDPOINT",
+            "ECI_OSS_PUBLIC_ENDPOINT",
+            "ECI_OSS_AUTODL_ENDPOINT",
             "ECI_OSS_REGION",
             "ECI_OSS_BUCKET",
             "ECI_OSS_PATH_STYLE_ACCESS",
@@ -81,6 +83,8 @@ class CloudResourceConfigDefaultProjectionTest {
 
         assertThat(eciProperties.getRegionId()).isEqualTo("cn-hangzhou");
         assertThat(ossProperties.getEndpoint()).isEqualTo("https://oss-cn-hangzhou-internal.aliyuncs.com");
+        assertThat(ossProperties.getPublicEndpoint()).isEqualTo("https://oss-cn-hangzhou.aliyuncs.com");
+        assertThat(ossProperties.getAutodlEndpoint()).isEmpty();
         assertThat(ossProperties.getRegion()).isEqualTo("cn-hangzhou");
         assertThat(ossProperties.getBucket()).isEmpty();
         assertThat(ossProperties.isPathStyleAccess()).isFalse();
@@ -112,6 +116,8 @@ class CloudResourceConfigDefaultProjectionTest {
                 .containsEntry("ECI_SECURITY_GROUP_ID", eciProperties.getSecurityGroupId())
                 .containsEntry("ECI_OSS_ENABLED", String.valueOf(ossProperties.isEnabled()))
                 .containsEntry("ECI_OSS_ENDPOINT", ossProperties.getEndpoint())
+                .containsEntry("ECI_OSS_PUBLIC_ENDPOINT", ossProperties.getPublicEndpoint())
+                .containsEntry("ECI_OSS_AUTODL_ENDPOINT", ossProperties.getAutodlEndpoint())
                 .containsEntry("ECI_OSS_REGION", ossProperties.getRegion())
                 .containsEntry("ECI_OSS_BUCKET", ossProperties.getBucket())
                 .containsEntry("ECI_OSS_PATH_STYLE_ACCESS", String.valueOf(ossProperties.isPathStyleAccess()))

@@ -99,9 +99,9 @@ class CloudResourceConfigServiceTest {
     void defaultsComeFromCentralDefinitions() {
         CloudResourceConfigSnapshot snapshot = service.snapshot();
 
-        assertThat(CloudResourceConfigDefinition.all()).hasSize(15);
+        assertThat(CloudResourceConfigDefinition.all()).hasSize(17);
         assertThat(CloudResourceConfigDefinition.inCategory(CloudResourceConfigKey.Category.NETWORK)).hasSize(4);
-        assertThat(CloudResourceConfigDefinition.inCategory(CloudResourceConfigKey.Category.OSS)).hasSize(6);
+        assertThat(CloudResourceConfigDefinition.inCategory(CloudResourceConfigKey.Category.OSS)).hasSize(8);
         assertThat(CloudResourceConfigDefinition.inCategory(CloudResourceConfigKey.Category.ADVANCED)).hasSize(5);
         assertThat(snapshot.values().keySet()).containsExactlyInAnyOrderElementsOf(
                 Arrays.stream(CloudResourceConfigKey.values()).map(CloudResourceConfigKey::key).toList());
@@ -112,6 +112,8 @@ class CloudResourceConfigServiceTest {
         assertThat(snapshot.network().securityGroupId()).isEmpty();
         assertThat(snapshot.oss().enabled()).isTrue();
         assertThat(snapshot.oss().endpoint()).isEqualTo("https://oss-cn-hangzhou-internal.aliyuncs.com");
+        assertThat(snapshot.oss().publicEndpoint()).isEqualTo("https://oss-cn-hangzhou.aliyuncs.com");
+        assertThat(snapshot.oss().autodlEndpoint()).isEmpty();
         assertThat(snapshot.oss().region()).isEqualTo("cn-hangzhou");
         assertThat(snapshot.oss().bucket()).isEmpty();
         assertThat(snapshot.oss().pathStyleAccess()).isFalse();
@@ -299,7 +301,7 @@ class CloudResourceConfigServiceTest {
 
     @Test
     void definitionsExposeAllowEmptyAndValidationRuleMetadata() {
-        assertThat(CloudResourceConfigDefinition.all()).hasSize(15);
+        assertThat(CloudResourceConfigDefinition.all()).hasSize(17);
         for (CloudResourceConfigDefinition definition : CloudResourceConfigDefinition.all()) {
             assertThat(definition.validationRule()).as("校验规则 %s", definition.key()).isNotBlank();
             if (definition.allowEmpty()) {

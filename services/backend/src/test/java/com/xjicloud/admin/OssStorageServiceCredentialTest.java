@@ -1,8 +1,12 @@
 package com.xjicloud.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.xjicloud.config.OssProperties;
@@ -11,9 +15,12 @@ import com.xjicloud.config.SystemConfigRepository;
 import com.xjicloud.oss.OssStorageService;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class OssStorageServiceCredentialTest {
 
@@ -80,6 +87,48 @@ class OssStorageServiceCredentialTest {
         assertEquals("LTAIrotated0001", service.getRuntimeConfig().accessKey());
         assertEquals("rotated-secret-not-real", service.getRuntimeConfig().secretKey());
         assertEquals("shared-bucket", service.getRuntimeConfig().bucket());
+    }
+
+    @Test
+    void updateConfigPersistsPublicEciAndAutodlEndpointsWithoutStoringCredentials() {
+        SystemConfigRepository systemConfigRepository = mock(SystemConfigRepository.class);
+        CloudAccessKeyRepository credentialRepository = mock(CloudAccessKeyRepository.class);
+        when(systemConfigRepository.findById(anyString())).thenReturn(Optional.empty());
+        when(systemConfigRepository.save(any(SystemConfig.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        OssStorageService service = new OssStorageService(
+                new OssProperties(
+                        "https://public-oss.example.com",
+                        "cn-hangzhou",
+                        "shared-bucket",
+                        "legacy-key",
+                        "legacy-secret",
+                        false,
+                        1440
+                ),
+                systemConfigRepository,
+                credentialRepository
+        );
+
+        service.updateConfig(Map.of(
+                "endpoint", "https://public-oss.example.com",
+                "eciEndpoint", "https://eci-oss.internal.example.com",
+                "autodlEndpoint", "https://autodl-oss.example.com",
+                "region", "cn-hangzhou",
+                "bucket", "shared-bucket"
+        ), "admin");
+
+        ArgumentCaptor<SystemConfig> saved = ArgumentCaptor.forClass(SystemConfig.class);
+        verify(systemConfigRepository, atLeastOnce()).save(saved.capture());
+        Map<String, String> values = saved.getAllValues().stream().collect(Collectors.toMap(
+                SystemConfig::getConfigKey,
+                SystemConfig::getConfigValue
+        ));
+        assertEquals("https://public-oss.example.com", values.get("oss.endpoint"));
+        assertEquals("https://eci-oss.internal.example.com", values.get("oss.eci-endpoint"));
+        assertEquals("https://autodl-oss.example.com", values.get("oss.autodl-endpoint"));
+        assertFalse(values.containsKey("oss.access-key"));
+        assertFalse(values.containsKey("oss.secret-key"));
     }
 
     private static SystemConfig config(String key, String value) {
