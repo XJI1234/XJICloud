@@ -83,6 +83,27 @@ export interface OssAccessCredentialTestResponse {
   detail: string
 }
 
+export interface EciAccessCredentialResponse {
+  id: string
+  name: string
+  accessKeyHint: string
+  current: boolean
+  updatedAt: string
+}
+
+export interface EciAccessCredentialListResponse {
+  currentId: string | null
+  items: EciAccessCredentialResponse[]
+}
+
+export type EciAccessCredentialSelectResponse = EciAccessCredentialResponse
+
+export interface EciAccessCredentialTestResponse {
+  ok: boolean
+  accessKeyHint: string
+  detail: string
+}
+
 export interface WorkerResponse {
   id: string
   name: string
@@ -233,6 +254,52 @@ export function selectOssAccessCredential(id: string) {
 export function testSavedOssAccessCredential(id: string) {
   return adminRequest<OssAccessCredentialTestResponse>(
     `/api/v1/admin/oss/access-keys/${id}/test`,
+    { method: 'POST' },
+  )
+}
+
+/** 读取 ECI 专属凭据列表。 */
+export function fetchEciAccessCredentials() {
+  return adminRequest<EciAccessCredentialListResponse>('/api/v1/admin/eci/access-keys')
+}
+
+/** 新增 ECI 凭据，不自动选用。 */
+export function createEciAccessCredential(payload: {
+  name: string
+  accessKeyId: string
+  accessKeySecret: string
+}) {
+  return adminRequest<EciAccessCredentialResponse>('/api/v1/admin/eci/access-keys', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅修改 ECI 凭据名称。 */
+export function renameEciAccessCredential(id: string, name: string) {
+  return adminRequest<EciAccessCredentialResponse>(`/api/v1/admin/eci/access-keys/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+/** 删除非当前 ECI 凭据。 */
+export function deleteEciAccessCredential(id: string) {
+  return adminRequest<void>(`/api/v1/admin/eci/access-keys/${id}`, { method: 'DELETE' })
+}
+
+/** 选用 ECI 凭据并热更新 8081。 */
+export function selectEciAccessCredential(id: string) {
+  return adminRequest<EciAccessCredentialSelectResponse>(
+    `/api/v1/admin/eci/access-keys/${id}/select`,
+    { method: 'POST' },
+  )
+}
+
+/** 使用已保存 ECI 凭据测通连接。 */
+export function testSavedEciAccessCredential(id: string) {
+  return adminRequest<EciAccessCredentialTestResponse>(
+    `/api/v1/admin/eci/access-keys/${id}/test`,
     { method: 'POST' },
   )
 }

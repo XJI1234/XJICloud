@@ -17,6 +17,11 @@ const router = createRouter({
         { path: '', name: 'dashboard', component: () => import('@/views/DashboardView.vue') },
         { path: 'oss', name: 'oss', component: () => import('@/views/OssSettingsView.vue') },
         {
+          path: 'cloud-services',
+          name: 'cloud-services',
+          component: () => import('@/views/CloudServicesView.vue'),
+        },
+        {
           path: 'cloud-access-keys',
           name: 'cloud-access-keys',
           component: () => import('@/views/CloudAccessKeysView.vue'),

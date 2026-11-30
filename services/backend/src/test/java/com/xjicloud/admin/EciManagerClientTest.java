@@ -191,6 +191,27 @@ class EciManagerClientTest {
     }
 
     @Test
+    void testRuntimeCredentialMasksAccessKeyAndSecretInDetail() {
+        server.expect(MockRestRequestMatchers.requestTo("http://127.0.0.1:8081/api/v1/eci/runtime-credentials/test"))
+                .andExpect(MockRestRequestMatchers.method(HttpMethod.POST))
+                .andRespond(MockRestResponseCreators.withSuccess(
+                        """
+                        {"success":true,"message":null,"data":{"resource":"ECI_OPENAPI","ok":false,"accessKeyHint":"LT****01","detail":"denied LTAItestkey0001 test-secret-value-not-real"}}
+                        """,
+                        MediaType.APPLICATION_JSON
+                ));
+
+        EciManagerClient.TestResult result = client.testRuntimeCredential(
+                "ECI_OPENAPI",
+                "LTAItestkey0001",
+                FAKE_SK
+        );
+
+        assertFalse(result.detail().contains("LTAItestkey0001"));
+        assertFalse(result.detail().contains(FAKE_SK));
+    }
+
+    @Test
     void getTaskParsesInstanceCloudReasonCleanupAndFailureSnapshot() {
         UUID taskId = UUID.randomUUID();
         server.expect(MockRestRequestMatchers.requestTo(

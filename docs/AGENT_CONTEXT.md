@@ -305,6 +305,9 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202610
 | GET | `/admin/dashboard` |
 | GET/PUT | `/admin/oss` |
 | POST | `/admin/oss/test` |
+| GET/POST | `/admin/eci/access-keys`（阿里云 ECI 独立凭据边界；仅返回脱敏值） |
+| PUT/DELETE | `/admin/eci/access-keys/{id}`（仅改名；当前凭据不可删除） |
+| POST | `/admin/eci/access-keys/{id}/select`、`/admin/eci/access-keys/{id}/test`（选用并热更新 8081；测已保存凭据） |
 | GET/POST | `/admin/cloud-access-keys`（GET 必传 `resource=ECI_OPENAPI|OSS`；POST 用 `resources` 绑定一个或多个资源，并可带独立 `label`） |
 | GET/PUT/DELETE | `/admin/cloud-access-keys/{id}`（PUT 可更新 `label`） |
 | POST | `/admin/cloud-access-keys/{id}/select`（body 指定单个 `resource`）、`/admin/cloud-access-keys/{id}/test` |

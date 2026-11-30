@@ -292,6 +292,7 @@ public class EciManagerClient {
         }
     }
 
+    /** 脱敏 eci-manager 消息中的 AccessKey、Secret 和服务 API Key。 */
     private String sanitize(String value, String accessKeyId, String accessKeySecret) {
         if (value == null) {
             return null;
@@ -299,6 +300,9 @@ public class EciManagerClient {
         String sanitized = value;
         if (accessKeySecret != null && !accessKeySecret.isBlank() && sanitized.contains(accessKeySecret)) {
             sanitized = sanitized.replace(accessKeySecret, "***");
+        }
+        if (accessKeyId != null && accessKeyId.length() >= 8 && sanitized.contains(accessKeyId)) {
+            sanitized = sanitized.replace(accessKeyId, CloudAccessKeyService.maskAccessKey(accessKeyId));
         }
         String apiKey = properties.apiKey();
         if (apiKey != null && !apiKey.isBlank() && sanitized.contains(apiKey)) {
