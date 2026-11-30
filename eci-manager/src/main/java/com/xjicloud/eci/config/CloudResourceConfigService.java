@@ -274,6 +274,8 @@ public class CloudResourceConfigService {
             return eciEndpoint.parsed().text();
         }
         return publicEndpoint.parsed().text();
+    }
+
     /** AutoDL 地址使用独立存储键，保持原三类定义和接口字段数量不变。 */
     private AutodlResolved resolveAutodl(Map<String, CloudResourceConfigEntity> persisted) {
         CloudResourceConfigEntity entity = persisted.get(AUTODL_BASE_URL_KEY);
