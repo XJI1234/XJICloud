@@ -23,8 +23,7 @@ const router = createRouter({
         },
         {
           path: 'cloud-access-keys',
-          name: 'cloud-access-keys',
-          component: () => import('@/views/CloudAccessKeysView.vue'),
+          redirect: { name: 'cloud-services' },
         },
         { path: 'workers', name: 'workers', component: () => import('@/views/WorkersView.vue') },
         { path: 'jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
