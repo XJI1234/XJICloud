@@ -78,6 +78,21 @@ class OssAccessCredentialServiceTest {
     }
 
     @Test
+    void sharedCredentialIsOutsideOssBoundary() {
+        UUID id = UUID.randomUUID();
+        CloudAccessKey shared = ossKey(id, "shared", FAKE_AK, FAKE_SK);
+        shared.setResources(EnumSet.of(CloudResource.ECI_OPENAPI, CloudResource.OSS));
+        when(repository.findAllByResourceOrderByCreatedAtDesc(CloudResource.OSS)).thenReturn(List.of(shared));
+        when(repository.findById(id)).thenReturn(Optional.of(shared));
+
+        assertTrue(service.list().items().isEmpty());
+        BusinessException error = assertThrows(BusinessException.class, () -> service.delete(id));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatus());
+        verify(repository, never()).delete(any(CloudAccessKey.class));
+    }
+
+    @Test
     void createStoresOssOnlyCredentialWithoutSelectingIt() {
         when(repository.existsByName("platform")).thenReturn(false);
         when(repository.save(any(CloudAccessKey.class))).thenAnswer(invocation -> {

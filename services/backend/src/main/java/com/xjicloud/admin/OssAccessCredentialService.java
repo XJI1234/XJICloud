@@ -50,6 +50,7 @@ public class OssAccessCredentialService {
         List<OssAccessCredentialResponse> items = repository
                 .findAllByResourceOrderByCreatedAtDesc(CloudResource.OSS)
                 .stream()
+                .filter(OssAccessCredentialService::isOssOnly)
                 .map(key -> toResponse(key, currentId))
                 .toList();
         return new OssAccessCredentialListResponse(currentId, items);
@@ -241,10 +242,15 @@ public class OssAccessCredentialService {
     private CloudAccessKey requireOssKey(UUID id) {
         CloudAccessKey key = repository.findById(id)
                 .orElseThrow(() -> new BusinessException("OSS Access Credential 不存在", HttpStatus.NOT_FOUND));
-        if (!key.getResources().contains(CloudResource.OSS)) {
-            throw new BusinessException("该凭据不属于 OSS", HttpStatus.CONFLICT);
+        if (!isOssOnly(key)) {
+            throw new BusinessException("该凭据不是独立 OSS Access Credential", HttpStatus.CONFLICT);
         }
         return key;
+    }
+
+    /** 判断凭据是否只绑定 OSS，避免 OSS 页面误改或误删共享凭据。 */
+    private static boolean isOssOnly(CloudAccessKey key) {
+        return key.getResources().size() == 1 && key.getResources().contains(CloudResource.OSS);
     }
 
     /** 校验并去除必填文本首尾空白。 */
