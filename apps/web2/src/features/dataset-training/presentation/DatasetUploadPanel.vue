@@ -361,7 +361,6 @@ function enterManualMode() {
   recommendationError.value = ''
   mode.value = 'manual'
   clearPreparedResult()
-  statusMessage.value = t('dataset.manualReselect')
 }
 
 // Run the current recommendation through the existing preprocessing flow.
