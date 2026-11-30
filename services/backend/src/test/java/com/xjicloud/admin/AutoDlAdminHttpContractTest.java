@@ -1,6 +1,10 @@
 package com.xjicloud.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,6 +16,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.xjicloud.config.SystemConfigRepository;
 import com.xjicloud.queue.RedisQueueService;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -29,9 +34,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -89,6 +97,9 @@ class AutoDlAdminHttpContractTest {
 
     @MockBean
     private RedisQueueService redisQueueService;
+
+    @SpyBean
+    private AutoDlTaskDefaultsService taskDefaultsService;
 
     /** 每个测试恢复假 8081 和数据库覆盖值，避免测试间状态泄漏。 */
     @BeforeEach
@@ -183,6 +194,40 @@ class AutoDlAdminHttpContractTest {
         assertThat(maxRuntime.path("status").asText()).isEqualTo("missing");
         assertThat(maxRuntime.path("source").asText()).isEqualTo("missing");
         assertThat(maxRuntime.path("reason").asText()).isNotBlank();
+    }
+
+    /** HTTP 契约中真实缺失值序列化为 null，显式空值仍是空串并保留来源。 */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void taskDefaultsSerializeMissingAsNullAndExplicitEmptyAsString() throws Exception {
+        MockEnvironment environment = new MockEnvironment();
+        environment.getPropertySources().addFirst(new MapPropertySource(
+                "test properties",
+                Map.of("training.clouds.autodl.image-uuid", "")
+        ));
+        SystemConfigRepository repository = mock(SystemConfigRepository.class);
+        when(repository.findAllById(any())).thenReturn(List.of());
+        doReturn(new AutoDlTaskDefaultsService(environment, repository).getTaskDefaults())
+                .when(taskDefaultsService)
+                .getTaskDefaults();
+
+        MvcResult result = mockMvc.perform(get(TASK_DEFAULTS_PATH))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode fields = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("fields");
+
+        JsonNode imageUuid = fieldByKey(fields, "imageUuid");
+        assertThat(imageUuid.path("value").isTextual()).isTrue();
+        assertThat(imageUuid.path("value").textValue()).isEmpty();
+        assertThat(imageUuid.path("status").asText()).isEqualTo("missing");
+        assertThat(imageUuid.path("source").asText()).isEqualTo("environment");
+
+        JsonNode maxRuntime = fieldByKey(fields, "maxRuntimeSeconds");
+        assertThat(maxRuntime.path("value").isNull()).isTrue();
+        assertThat(maxRuntime.path("status").asText()).isEqualTo("missing");
+        assertThat(maxRuntime.path("source").asText()).isEqualTo("missing");
     }
 
     /** system_config 显式空值仍显示空值，并保留数据库来源。 */
