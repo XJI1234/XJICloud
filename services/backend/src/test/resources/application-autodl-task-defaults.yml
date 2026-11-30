@@ -1,0 +1,18 @@
+# AutoDL Task Defaults API 契约测试使用的文件来源值。
+training:
+  clouds:
+    autodl:
+      image-uuid: config-file-image
+      gpu-name-set:
+        - Config File GPU
+      cuda-version: 118
+      gpu-count: 1
+      cpu-num-from: 16
+      cpu-num-to: 4
+      memory-size-from-gib: 16
+      memory-size-to-gib: 64
+      price-from-milli: 100
+      price-to-milli: 9000
+      deployment-type: Container
+      reuse-container: true
+      max-runtime-seconds: 0
