@@ -13,6 +13,6 @@ training:
       memory-size-to-gib: 64
       price-from-milli: 100
       price-to-milli: 9000
-      deployment-type: Container
+      deployment-type: ""
       reuse-container: true
       max-runtime-seconds: 0

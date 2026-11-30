@@ -122,7 +122,7 @@ class AutoDlAdminHttpContractTest {
         mockMvc.perform(get(DIAGNOSTICS_PATH)).andExpect(status().isForbidden());
     }
 
-    /** Task Defaults 同时展示有效、非法、缺失字段、来源和价格原始值/展示值。 */
+    /** Task Defaults 同时展示有效、非法、显式空值、来源和价格原始值/展示值。 */
     @Test
     @WithMockUser(roles = "ADMIN")
     void taskDefaultsExposeFieldStatusSourcesAndPriceConversion() throws Exception {
@@ -183,6 +183,30 @@ class AutoDlAdminHttpContractTest {
         assertThat(maxRuntime.path("status").asText()).isEqualTo("missing");
         assertThat(maxRuntime.path("source").asText()).isEqualTo("missing");
         assertThat(maxRuntime.path("reason").asText()).isNotBlank();
+    }
+
+    /** system_config 显式空值仍显示空值，并保留数据库来源。 */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void taskDefaultsPreserveDatabaseSourceForExplicitEmptyValue() throws Exception {
+        jdbcTemplate.update(
+                "insert into system_config (config_key, config_value, updated_at) values (?, ?, current_timestamp)",
+                TASK_DEFAULTS_DB_KEY,
+                ""
+        );
+
+        MvcResult result = mockMvc.perform(get(TASK_DEFAULTS_PATH))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode imageUuid = fieldByKey(
+                objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("fields"),
+                "imageUuid"
+        );
+        assertThat(imageUuid.path("value").isTextual()).isTrue();
+        assertThat(imageUuid.path("value").textValue()).isEmpty();
+        assertThat(imageUuid.path("status").asText()).isEqualTo("missing");
+        assertThat(imageUuid.path("source").asText()).isEqualTo("database");
     }
 
     /** 诊断组合 8081 可达性、地址来源、脱敏当前 Token、完整默认值键和最近失败测通结果。 */
@@ -267,6 +291,11 @@ class AutoDlAdminHttpContractTest {
         expectedSources.forEach((key, source) -> assertThat(fieldByKey(properties, key).path("source").asText())
                 .as("Task Defaults 属性 %s 的来源", key)
                 .isEqualTo(source));
+        JsonNode deploymentType = fieldByKey(properties, "training.clouds.autodl.deployment-type");
+        assertThat(deploymentType.path("value").isTextual()).isTrue();
+        assertThat(deploymentType.path("value").textValue()).isEmpty();
+        assertThat(deploymentType.path("status").asText()).isEqualTo("missing");
+        assertThat(deploymentType.path("source").asText()).isEqualTo("configuration-file");
         assertThat(fieldByKey(properties, "training.clouds.autodl.price-from-milli").path("value").asText())
                 .isEqualTo("100");
         assertThat(fieldByKey(properties, "training.clouds.autodl.price-to-milli").path("value").asText())
