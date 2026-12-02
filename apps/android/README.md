@@ -25,6 +25,8 @@ flutter build apk --debug --target-platform android-arm64 -t lib/main_probe.dart
 
 以上命令块保留 Windows 开发机流程；当前 WSL2 Ubuntu 24.04 的实际构建链、版本与命令见 [WSL 工具链记录](docs/verification/toolchain-2026-11-11.md)。
 
+WSL2 模拟器入口：先启动本地后端，再运行 `bash scripts/start-emulator.sh`。脚本会校验 Flutter/JDK/Emulator/AVD/APK，构建 x64 产品包，以无窗口模式启动模拟器并用 `scrcpy` 打开轻量交互窗口，再设置 `adb reverse`、安装并打开 App；`--check` 只做预检，`--fresh` 清 App 数据，`--stop` 停止脚本启动的模拟器和镜像窗口。`MIRROR=none` 关闭镜像，`HEADLESS=0` 改用 emulator 原生窗口，`BUILD_APK=1|0` 控制自动构建。
+
 固定 SDK AAR、原文档与许可证已在 vendor 中；下载脚本可重建依赖并校验 ZIP、51 个 manifest 文件和 AAR。原生插件位于 `packages/native3dgs_flutter`，消费 AAR 的打包声明位于 Android app，避免在 Flutter library AAR 中重复嵌套本地 AAR。
 
 `API_BASE_URL` 必须是 HTTPS origin，不含 `/api/v1`；缺失或不合法会显示配置错误。用户最初提供的 HTTPS 8080 端口实测不支持 TLS，已使用同域名可用的 443 HTTPS 认证入口。debug 另允许 loopback HTTP：`--dart-define=API_BASE_URL=http://127.0.0.1:8080` 配合 `adb reverse tcp:8080 tcp:8080`；release 不允许明文。测试账号从外部文件传入 integration test，禁止把该测试 APK 当交付包，普通构建只传 API 地址。
