@@ -261,7 +261,7 @@ public class TrainingDispatchService {
                 List.of("/opt/3dgs/docker/entrypoint.sh"), args, defaults.cpu(), defaults.memoryGib(),
                 defaults.gpu(), defaults.instanceType(), blankToNull(defaults.imageSnapshotId()),
                 defaults.shmSize(), "Never", defaults.maxRuntimeSeconds(), env, claim.clientRequestId(), storage,
-                TrainingProvider.ALIYUN.name(), null);
+                "ECI", null);
     }
 
     private static String blankToNull(String value) {

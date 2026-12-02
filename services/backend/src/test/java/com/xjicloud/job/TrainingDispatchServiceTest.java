@@ -786,6 +786,23 @@ class TrainingDispatchServiceTest {
     }
 
     @Test
+    void dispatchSendsEciWireProviderForAliyunJob() {
+        UUID jobId = queuedJob(1, "request-key-aliyun-provider");
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        job.setProvider(TrainingProvider.ALIYUN);
+        jobs.saveAndFlush(job);
+        UUID taskId = UUID.randomUUID();
+        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId);
+        when(eciManagerClient.createTask(any())).thenReturn(new EciManagerTaskResponse(taskId, "STARTING"));
+
+        dispatchService.dispatchNext();
+
+        ArgumentCaptor<EciManagerTaskRequest> captured = ArgumentCaptor.forClass(EciManagerTaskRequest.class);
+        verify(eciManagerClient).createTask(captured.capture());
+        assertThat(captured.getValue().provider()).isEqualTo("ECI");
+    }
+
+    @Test
     void dispatchUsesAutoDlContainerTemplateDefaultsForAutoDlJob() throws IOException {
         UUID jobId = queuedJob(1, "request-key-autodl");
         TrainingJob job = jobs.findById(jobId).orElseThrow();
