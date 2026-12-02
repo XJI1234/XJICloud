@@ -28,16 +28,20 @@ public class StartupCompensationRunner implements ApplicationRunner {
     private final EciInstanceService instanceService;
     private final EciTaskService taskService;
     private final LifecycleActionService lifecycleActionService;
+    private final TaskOutputEvidence outputEvidence;
     private final Clock clock;
 
+    /** Wires startup recovery to the same output verifier as the watcher. */
     public StartupCompensationRunner(
             EciInstanceService instanceService,
             EciTaskService taskService,
             LifecycleActionService lifecycleActionService,
+            TaskOutputEvidence outputEvidence,
             Clock clock) {
         this.instanceService = instanceService;
         this.taskService = taskService;
         this.lifecycleActionService = lifecycleActionService;
+        this.outputEvidence = outputEvidence;
         this.clock = clock;
     }
 
@@ -155,14 +159,32 @@ public class StartupCompensationRunner implements ApplicationRunner {
 
         if (instance.status() == InstanceStatus.TERMINATED) {
             if (hasCloudSucceeded(task, instance)) {
-                taskService.markSucceeded(taskId);
-            } else {
-                taskService.onInstanceFailed(taskId, ORPHAN_TERMINATED_REASON);
+                return compensateSucceededTask(task);
             }
+            taskService.onInstanceFailed(taskId, ORPHAN_TERMINATED_REASON);
             return true;
         }
 
         return false;
+    }
+
+    /** Applies the watcher's output evidence rules to a cleaned-up, cloud-succeeded task. */
+    private boolean compensateSucceededTask(EciTaskEntity task) {
+        TaskOutputEvidence.Result artifact = outputEvidence.verify(task);
+        return switch (artifact.outcome()) {
+            case CONFIRMED, NOT_REQUIRED -> {
+                taskService.markSucceeded(task.getId());
+                yield true;
+            }
+            case REJECTED -> {
+                taskService.onInstanceFailed(task.getId(), artifact.detail());
+                yield true;
+            }
+            case UNAVAILABLE -> {
+                log.warn("startup task artifact unverifiable taskId={}; deferring to watcher", task.getId());
+                yield false;
+            }
+        };
     }
 
     private boolean hasCloudSucceeded(EciTaskEntity task, InstanceResponse instance) {

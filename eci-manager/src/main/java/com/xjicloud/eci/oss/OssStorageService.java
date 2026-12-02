@@ -19,6 +19,8 @@ import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -42,6 +44,7 @@ public class OssStorageService {
 
     private final OssProperties properties;
     private volatile ActiveClients active = ActiveClients.notConfigured();
+    private final ThreadLocal<SigningTarget> scopedSigning = new ThreadLocal<>();
     @Autowired(required = false)
     private CloudResourceConfigService runtimeCoordinator;
 
@@ -78,7 +81,7 @@ public class OssStorageService {
             }
             applyRuntime(prepare(
                     properties.isEnabled(),
-                    properties.getEndpoint(),
+                    properties.resolvedPublicEndpoint(),
                     properties.getRegion(),
                     properties.getBucket(),
                     properties.isPathStyleAccess(),
@@ -105,7 +108,7 @@ public class OssStorageService {
             }
             applyRuntime(prepare(
                     properties.isEnabled(),
-                    properties.getEndpoint(),
+                    properties.resolvedPublicEndpoint(),
                     properties.getRegion(),
                     properties.getBucket(),
                     properties.isPathStyleAccess(),
@@ -142,7 +145,7 @@ public class OssStorageService {
     public PreparedClients prepare(CloudResourceConfigSnapshot.Oss oss, String accessKeyId, String accessKeySecret) {
         return prepare(
                 oss.enabled(),
-                oss.endpoint(),
+                oss.publicEndpoint(),
                 oss.region(),
                 oss.bucket(),
                 oss.pathStyleAccess(),
@@ -180,12 +183,7 @@ public class OssStorageService {
                 .serviceConfiguration(s3Configuration)
                 .build();
         try {
-            S3Presigner nextPresigner = S3Presigner.builder()
-                    .endpointOverride(URI.create(sdkEndpoint))
-                    .region(sdkRegion)
-                    .credentialsProvider(StaticCredentialsProvider.create(credentials))
-                    .serviceConfiguration(s3Configuration)
-                    .build();
+            S3Presigner nextPresigner = buildPresigner(sdkEndpoint, sdkRegion, s3Configuration, credentials);
             return new PreparedClients(
                     nextClient,
                     nextPresigner,
@@ -193,11 +191,27 @@ public class OssStorageService {
                     region,
                     bucket,
                     pathStyleForSdk,
-                    presignExpirationMinutes);
+                    presignExpirationMinutes,
+                    accessKey,
+                    secretKey);
         } catch (RuntimeException ex) {
             closeQuietly(nextClient);
             throw ex;
         }
+    }
+
+    /** 使用同一 endpoint/region/credentials 构造 S3 presigner。 */
+    private S3Presigner buildPresigner(
+            String sdkEndpoint,
+            Region sdkRegion,
+            S3Configuration s3Configuration,
+            AwsBasicCredentials credentials) {
+        return S3Presigner.builder()
+                .endpointOverride(URI.create(sdkEndpoint))
+                .region(sdkRegion)
+                .credentialsProvider(StaticCredentialsProvider.create(credentials))
+                .serviceConfiguration(s3Configuration)
+                .build();
     }
 
     /** 一次性替换当前客户端和目标配置；旧的客户端在替换后关闭。 */
@@ -211,7 +225,9 @@ public class OssStorageService {
                     next.region(),
                     next.bucket(),
                     next.pathStyleAccess(),
-                    next.presignExpirationMinutes());
+                    next.presignExpirationMinutes(),
+                    next.accessKeyId(),
+                    next.secretKey());
             closeQuietly(previous.client());
             closeQuietly(previous.presigner());
         });
@@ -225,11 +241,13 @@ public class OssStorageService {
             applyRuntime(new PreparedClients(
                     nextClient,
                     nextPresigner,
-                    properties.getEndpoint(),
+                    properties.resolvedPublicEndpoint(),
                     properties.getRegion(),
                     properties.getBucket(),
                     properties.isPathStyleAccess(),
-                    properties.getPresignExpirationMinutes()));
+                    properties.getPresignExpirationMinutes(),
+                    properties.getAccessKey(),
+                    properties.getSecretKey()));
         });
     }
 
@@ -249,7 +267,7 @@ public class OssStorageService {
      */
     public String presignPutUrl(String ossKey, String contentType) {
         return coordinate(() -> {
-            ActiveClients clients = requireReady();
+            SigningTarget clients = currentSigningTarget();
             PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                     .bucket(clients.bucket())
                     .key(ossKey)
@@ -266,13 +284,77 @@ public class OssStorageService {
 
     public String presignGetUrl(String ossKey) {
         return coordinate(() -> {
-            ActiveClients clients = requireReady();
+            SigningTarget clients = currentSigningTarget();
             GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
                     .signatureDuration(Duration.ofMinutes(clients.presignExpirationMinutes()))
                     .getObjectRequest(builder -> builder.bucket(clients.bucket()).key(ossKey))
                     .build();
             PresignedGetObjectRequest presigned = clients.presigner().presignGetObject(presignRequest);
             return presigned.url().toString();
+        });
+    }
+
+    /** 为当前线程的后续签发选择 provider endpoint；结束后恢复原公网客户端。 */
+    public SigningScope withSigningEndpoint(
+            String endpoint,
+            String region,
+            String bucket,
+            boolean pathStyleAccess,
+            int presignExpirationMinutes) {
+        return coordinate(() -> {
+            ActiveClients current = requireReady();
+            String sdkEndpoint = normalizeEndpointForSdk(endpoint);
+            String sdkHost = extractHostFromEndpoint(sdkEndpoint);
+            if (sdkHost == null || sdkHost.isBlank()) {
+                throw new IllegalStateException("OSS endpoint 无效: " + endpoint);
+            }
+            Region sdkRegion = resolveSdkRegion(sdkEndpoint, region);
+            boolean pathStyleForSdk = resolvePathStyleForSdk(sdkEndpoint, pathStyleAccess);
+            S3Configuration configuration = S3Configuration.builder()
+                    .pathStyleAccessEnabled(pathStyleForSdk)
+                    .chunkedEncodingEnabled(false)
+                    .build();
+            S3Presigner presigner = buildPresigner(
+                    sdkEndpoint,
+                    sdkRegion,
+                    configuration,
+                    AwsBasicCredentials.create(current.accessKeyId(), current.secretKey()));
+            SigningTarget previous = scopedSigning.get();
+            SigningTarget target = new SigningTarget(presigner, bucket, presignExpirationMinutes);
+            scopedSigning.set(target);
+            return new SigningScope(this, target, previous);
+        });
+    }
+
+    private SigningTarget currentSigningTarget() {
+        SigningTarget scoped = scopedSigning.get();
+        if (scoped != null) {
+            return scoped;
+        }
+        ActiveClients clients = requireReady();
+        return new SigningTarget(clients.presigner(), clients.bucket(), clients.presignExpirationMinutes());
+    }
+
+    /**
+     * HEAD 对象，返回字节数；对象不存在返回 -1。
+     * <p>
+     * OSS 未就绪时抛 {@link IllegalStateException}，调用方据此区分「无法确认」与「产物缺失」。
+     */
+    public long objectSize(String ossKey) {
+        return coordinate(() -> {
+            ActiveClients clients = requireReady();
+            try {
+                HeadObjectResponse response = clients.client().headObject(HeadObjectRequest.builder()
+                        .bucket(clients.bucket())
+                        .key(ossKey)
+                        .build());
+                return response.contentLength() == null ? 0L : response.contentLength();
+            } catch (S3Exception ex) {
+                if (ex.statusCode() == 404) {
+                    return -1L;
+                }
+                throw ex;
+            }
         });
     }
 
@@ -416,7 +498,9 @@ public class OssStorageService {
             String region,
             String bucket,
             boolean pathStyleAccess,
-            int presignExpirationMinutes) implements AutoCloseable {
+            int presignExpirationMinutes,
+            String accessKeyId,
+            String secretKey) implements AutoCloseable {
 
         static PreparedClients notReady(
                 String endpoint,
@@ -424,13 +508,30 @@ public class OssStorageService {
                 String bucket,
                 boolean pathStyleAccess,
                 int presignExpirationMinutes) {
-            return new PreparedClients(null, null, endpoint, region, bucket, pathStyleAccess, presignExpirationMinutes);
+            return new PreparedClients(
+                    null,
+                    null,
+                    endpoint,
+                    region,
+                    bucket,
+                    pathStyleAccess,
+                    presignExpirationMinutes,
+                    null,
+                    null);
         }
 
         @Override
         public void close() {
             closeQuietly(client);
             closeQuietly(presigner);
+        }
+
+        /** 避免调试日志意外输出 AccessKey。 */
+        @Override
+        public String toString() {
+            return "PreparedClients[endpoint=" + endpoint + ", region=" + region + ", bucket=" + bucket
+                    + ", pathStyleAccess=" + pathStyleAccess + ", presignExpirationMinutes="
+                    + presignExpirationMinutes + "]";
         }
     }
 
@@ -442,14 +543,56 @@ public class OssStorageService {
             String region,
             String bucket,
             boolean pathStyleAccess,
-            int presignExpirationMinutes) {
+            int presignExpirationMinutes,
+            String accessKeyId,
+            String secretKey) {
 
         static ActiveClients notConfigured() {
-            return new ActiveClients(null, null, "", "", "", false, 0);
+            return new ActiveClients(null, null, "", "", "", false, 0, null, null);
         }
 
         boolean ready() {
             return client != null && presigner != null;
+        }
+
+        /** 避免调试日志意外输出 AccessKey。 */
+        @Override
+        public String toString() {
+            return "ActiveClients[endpoint=" + endpoint + ", region=" + region + ", bucket=" + bucket
+                    + ", pathStyleAccess=" + pathStyleAccess + ", presignExpirationMinutes="
+                    + presignExpirationMinutes + "]";
+        }
+    }
+
+    /** 当前线程使用的签发目标；provider 专用目标不替换全局公网客户端。 */
+    private record SigningTarget(S3Presigner presigner, String bucket, int presignExpirationMinutes) {
+    }
+
+    /** 恢复线程原签发目标并关闭本次专用 presigner。 */
+    public static final class SigningScope implements AutoCloseable {
+
+        private final OssStorageService service;
+        private final SigningTarget target;
+        private final SigningTarget previous;
+
+        private SigningScope(OssStorageService service, SigningTarget target, SigningTarget previous) {
+            this.service = service;
+            this.target = target;
+            this.previous = previous;
+        }
+
+        @Override
+        public void close() {
+            service.coordinate(() -> {
+                if (service.scopedSigning.get() == target) {
+                    if (previous == null) {
+                        service.scopedSigning.remove();
+                    } else {
+                        service.scopedSigning.set(previous);
+                    }
+                }
+                closeQuietly(target.presigner());
+            });
         }
     }
 }

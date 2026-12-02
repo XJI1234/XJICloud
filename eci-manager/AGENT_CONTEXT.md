@@ -312,11 +312,11 @@ TaskResponse 新增 `instanceStatus`、`cloudStatus`、`statusReason`、`cleanup
 
 | 方法 | 路径 | 行为 |
 |------|------|------|
-| GET | `/runtime-credentials` | 当前钥 hint + `mode`（`MOCK` / `STATIC_AK` / RAM 链名） |
-| PUT | `/runtime-credentials` | 成对 id/secret 覆盖该 `resource` 并热重建 |
-| POST | `/runtime-credentials/test` | 测草稿或已保存当前钥；不改当前云钥 |
+| GET | `/runtime-credentials` | 当前凭据 hint + `mode`（`MOCK` / `STATIC_AK` / `TOKEN` / RAM 链名） |
+| PUT | `/runtime-credentials` | 成对 id/secret（或 `AUTODL` 单 `token`）覆盖该 `resource` 并热切 |
+| POST | `/runtime-credentials/test` | 测草稿或已保存当前凭据；不改当前凭据 |
 
-`resource`：`ECI_OPENAPI` \| `OSS`。Mock 下测 ECI → 400。OSS 缺 endpoint/bucket → 400。完整字段见 [docs/API文档.md](docs/API文档.md) §5。
+`resource`：`ECI_OPENAPI` \| `OSS` \| `AUTODL`。Mock 下测 ECI → 400。OSS 缺 endpoint/bucket → 400。AUTODL 单 Token 存 `current.AUTODL.token`，每次调云现读，PUT 后即时生效；缺 `eci.autodl.base-url`（`ECI_AUTODL_BASE_URL`）→ 测通 400「服务地址未配置」。只读探针只调官方 `POST /api/v1/dev/deployment/list`，不建计费资源。完整字段见 [docs/API文档.md](docs/API文档.md) §5。
 
 ### 云资源配置（8081 / 8080）
 

@@ -11,6 +11,7 @@ import com.xjicloud.eci.instance.dto.CreateInstanceRequest;
 import com.xjicloud.eci.instance.dto.InstanceResponse;
 import com.xjicloud.eci.lifecycle.action.LifecycleActionService;
 import com.xjicloud.eci.provider.CloudInstanceView;
+import com.xjicloud.eci.provider.CloudProviders;
 import com.xjicloud.eci.provider.EciProvider;
 import com.xjicloud.eci.provider.ShmSize;
 import com.xjicloud.eci.task.EciTaskEntity;
@@ -59,6 +60,13 @@ public class EciInstanceService {
     private final EciTaskService taskService;
     private final EciTaskRepository taskRepository;
     private final CloudResourceConfigService cloudResourceConfigService;
+    /** provider 路由；单测直接构造时为 null，回退到 {@link #eciProvider}。 */
+    private CloudProviders cloudProviders;
+
+    @Autowired(required = false)
+    void setCloudProviders(CloudProviders cloudProviders) {
+        this.cloudProviders = cloudProviders;
+    }
 
     @Autowired
     public EciInstanceService(
@@ -168,9 +176,12 @@ public class EciInstanceService {
         List<String> command = request.getCommand();
         List<String> args = request.getArgs();
 
+        String provider = resolveProvider(request.getProvider());
         EciInstanceEntity entity = new EciInstanceEntity();
         entity.setId(id);
         entity.setTaskId(taskId);
+        entity.setProvider(provider);
+        entity.setAutodlSpecJson(provider.equals(CloudProviders.AUTODL) ? toJson(request.getAutodl()) : null);
         entity.setName(name);
         entity.setImage(image);
         entity.setCpu(cpu);
@@ -335,7 +346,7 @@ public class EciInstanceService {
         }
 
         String describedCloudInstanceId = entity.getCloudInstanceId();
-        CloudInstanceView view = eciProvider.describe(describedCloudInstanceId, entity.getRegionId());
+        CloudInstanceView view = providerFor(entity).describe(describedCloudInstanceId, entity.getRegionId());
         return self == null
                 ? applyRefresh(id, describedCloudInstanceId, view)
                 : self.applyRefresh(id, describedCloudInstanceId, view);
@@ -476,6 +487,18 @@ public class EciInstanceService {
     private EciInstanceEntity findEntityForUpdate(UUID id) {
         return repository.findForUpdateById(id)
                 .orElseThrow(() -> new BusinessException("实例不存在: " + id, HttpStatus.NOT_FOUND));
+    }
+
+    private static String resolveProvider(String raw) {
+        try {
+            return CloudProviders.normalize(raw);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ex.getMessage());
+        }
+    }
+
+    private EciProvider providerFor(EciInstanceEntity entity) {
+        return cloudProviders == null ? eciProvider : cloudProviders.forName(entity.getProvider());
     }
 
     private String resolveShmSize(String raw, double memoryGiB) {

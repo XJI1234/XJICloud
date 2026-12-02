@@ -1,6 +1,7 @@
 package com.xjicloud.job.dto;
 
 import com.xjicloud.job.JobStatus;
+import com.xjicloud.job.TrainingProvider;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -10,6 +11,8 @@ public record JobResponse(
         UUID datasetId,
         String datasetName,
         String name,
+        String executionId,
+        TrainingProvider provider,
         JobStatus status,
         int progress,
         String stage,

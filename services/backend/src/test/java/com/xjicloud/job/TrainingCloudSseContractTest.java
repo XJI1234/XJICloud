@@ -42,7 +42,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @DataJpaTest
-@Import({TrainingDispatchService.class, TrainingJobService.class, JobProgressSseService.class,
+@Import({TrainingDispatchService.class, TrainingJobService.class, TrainingCloudDefaultsFixtures.Config.class, JobProgressSseService.class,
         TrainingCloudSseContractTest.MapperConfig.class})
 @EnableConfigurationProperties(EciManagerProperties.class)
 @TestPropertySource(properties = {

@@ -11,6 +11,8 @@ import java.util.List;
 public record ResolvedTaskStorage(
         String outputKey,
         String outputUploadUrl,
+        String completionKey,
+        String completionUploadUrl,
         List<WorkerImageItem> inputFiles
 ) {
 }

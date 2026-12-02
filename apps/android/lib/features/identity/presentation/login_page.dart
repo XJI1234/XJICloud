@@ -88,9 +88,6 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 200);
     final error = c.error ?? widget.sessionError;
     return Scaffold(
       backgroundColor: Colors.white,
@@ -167,178 +164,173 @@ class _LoginPageState extends State<LoginPage> {
                     AutofillGroup(
                       child: Form(
                         key: form,
-                        child: AnimatedSize(
-                          duration: duration,
-                          alignment: Alignment.topCenter,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              TextFormField(
-                                key: const Key('username'),
-                                controller: username,
-                                enabled: !c.submitting,
-                                autofillHints: const [AutofillHints.username],
-                                textInputAction: TextInputAction.next,
-                                autocorrect: false,
-                                decoration: InputDecoration(
-                                  labelText: l.username,
-                                ),
-                                validator: (value) =>
-                                    value == null ||
-                                        value.trim().length < 3 ||
-                                        value.trim().length > 64
-                                    ? l.usernameValidation
-                                    : null,
-                                onChanged: (value) {
-                                  debounce?.cancel();
-                                  debounce = Timer(
-                                    const Duration(milliseconds: 350),
-                                    () => c.checkUsername(value),
-                                  );
-                                },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            TextFormField(
+                              key: const Key('username'),
+                              controller: username,
+                              enabled: !c.submitting,
+                              autofillHints: const [AutofillHints.username],
+                              textInputAction: TextInputAction.next,
+                              autocorrect: false,
+                              decoration: InputDecoration(
+                                labelText: l.username,
                               ),
+                              validator: (value) =>
+                                  value == null ||
+                                      value.trim().length < 3 ||
+                                      value.trim().length > 64
+                                  ? l.usernameValidation
+                                  : null,
+                              onChanged: (value) {
+                                debounce?.cancel();
+                                debounce = Timer(
+                                  const Duration(milliseconds: 350),
+                                  () => c.checkUsername(value),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              key: const Key('password'),
+                              controller: password,
+                              enabled: !c.submitting,
+                              obscureText: obscure,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              autofillHints: [
+                                c.registration
+                                    ? AutofillHints.newPassword
+                                    : AutofillHints.password,
+                              ],
+                              textInputAction:
+                                  c.registration || c.captchaRequired
+                                  ? TextInputAction.next
+                                  : TextInputAction.done,
+                              onFieldSubmitted: (_) {
+                                if (c.registration) {
+                                  confirmationFocus.requestFocus();
+                                } else if (c.captchaRequired) {
+                                  captchaFocus.requestFocus();
+                                } else {
+                                  _submit();
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: l.password,
+                                suffixIcon: IconButton(
+                                  tooltip: obscure
+                                      ? l.showPassword
+                                      : l.hidePassword,
+                                  onPressed: () =>
+                                      setState(() => obscure = !obscure),
+                                  icon: Icon(
+                                    obscure
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                  ),
+                                ),
+                              ),
+                              validator: (value) =>
+                                  value == null ||
+                                      value.length < 6 ||
+                                      value.length > 128
+                                  ? l.passwordValidation
+                                  : null,
+                            ),
+                            if (c.registration) ...[
                               const SizedBox(height: 16),
                               TextFormField(
-                                key: const Key('password'),
-                                controller: password,
+                                key: const Key('confirm-password'),
+                                focusNode: confirmationFocus,
+                                controller: confirmation,
                                 enabled: !c.submitting,
                                 obscureText: obscure,
                                 autocorrect: false,
                                 enableSuggestions: false,
-                                autofillHints: [
-                                  c.registration
-                                      ? AutofillHints.newPassword
-                                      : AutofillHints.password,
-                                ],
-                                textInputAction:
-                                    c.registration || c.captchaRequired
-                                    ? TextInputAction.next
-                                    : TextInputAction.done,
-                                onFieldSubmitted: (_) {
-                                  if (c.registration) {
-                                    confirmationFocus.requestFocus();
-                                  } else if (c.captchaRequired) {
-                                    captchaFocus.requestFocus();
-                                  } else {
-                                    _submit();
-                                  }
-                                },
+                                textInputAction: TextInputAction.next,
                                 decoration: InputDecoration(
-                                  labelText: l.password,
-                                  suffixIcon: IconButton(
-                                    tooltip: obscure
-                                        ? l.showPassword
-                                        : l.hidePassword,
-                                    onPressed: () =>
-                                        setState(() => obscure = !obscure),
-                                    icon: Icon(
-                                      obscure
-                                          ? Icons.visibility_outlined
-                                          : Icons.visibility_off_outlined,
-                                    ),
-                                  ),
+                                  labelText: l.confirmPassword,
                                 ),
-                                validator: (value) =>
-                                    value == null ||
-                                        value.length < 6 ||
-                                        value.length > 128
-                                    ? l.passwordValidation
+                                validator: (value) => value != password.text
+                                    ? l.confirmationValidation
                                     : null,
                               ),
-                              if (c.registration) ...[
-                                const SizedBox(height: 16),
-                                TextFormField(
-                                  key: const Key('confirm-password'),
-                                  focusNode: confirmationFocus,
-                                  controller: confirmation,
-                                  enabled: !c.submitting,
-                                  obscureText: obscure,
-                                  autocorrect: false,
-                                  enableSuggestions: false,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: InputDecoration(
-                                    labelText: l.confirmPassword,
-                                  ),
-                                  validator: (value) => value != password.text
-                                      ? l.confirmationValidation
-                                      : null,
+                              const SizedBox(height: 16),
+                              TextFormField(
+                                key: const Key('display-name'),
+                                controller: displayName,
+                                enabled: !c.submitting,
+                                textInputAction: TextInputAction.next,
+                                decoration: InputDecoration(
+                                  labelText: l.displayName,
                                 ),
-                                const SizedBox(height: 16),
-                                TextFormField(
-                                  key: const Key('display-name'),
-                                  controller: displayName,
-                                  enabled: !c.submitting,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: InputDecoration(
-                                    labelText: l.displayName,
-                                  ),
-                                  validator: (value) =>
-                                      (value?.length ?? 0) > 128
-                                      ? l.displayNameValidation
-                                      : null,
-                                ),
-                              ],
-                              if (c.captchaRequired) ...[
-                                const SizedBox(height: 16),
-                                TextFormField(
-                                  key: const Key('captcha-code'),
-                                  focusNode: captchaFocus,
-                                  controller: code,
-                                  enabled: !c.submitting,
-                                  autocorrect: false,
-                                  textInputAction: TextInputAction.done,
-                                  onFieldSubmitted: (_) => _submit(),
-                                  decoration: InputDecoration(
-                                    labelText: l.captchaCode,
-                                  ),
-                                  validator: (value) =>
-                                      value == null || value.trim().isEmpty
-                                      ? l.requiredField
-                                      : null,
-                                ),
-                                const SizedBox(height: 8),
-                                Semantics(
-                                  label: l.captchaCode,
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: c.captcha == null
-                                        ? Text(
-                                            c.captchaLoading
-                                                ? l.loading
-                                                : l.errorCaptcha,
-                                          )
-                                        : Image.memory(
-                                            Uint8List.fromList(
-                                              c.captcha!.imageBytes,
-                                            ),
-                                            key: ValueKey(c.captcha!.key),
-                                            height: 64,
-                                            fit: BoxFit.contain,
-                                            errorBuilder: (_, _, _) =>
-                                                Text(l.errorProtocol),
-                                          ),
-                                  ),
-                                ),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton(
-                                    key: const Key('captcha-refresh'),
-                                    onPressed: c.submitting || c.captchaLoading
-                                        ? null
-                                        : c.refreshCaptcha,
-                                    child: Text(l.refreshCaptcha),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 24),
-                              AppButton(
-                                key: const Key('auth-submit'),
-                                label: c.registration ? l.register : l.login,
-                                onPressed: c.submitting ? null : _submit,
-                                isLoading: c.submitting,
+                                validator: (value) => (value?.length ?? 0) > 128
+                                    ? l.displayNameValidation
+                                    : null,
                               ),
                             ],
-                          ),
+                            if (c.captchaRequired) ...[
+                              const SizedBox(height: 16),
+                              TextFormField(
+                                key: const Key('captcha-code'),
+                                focusNode: captchaFocus,
+                                controller: code,
+                                enabled: !c.submitting,
+                                autocorrect: false,
+                                textInputAction: TextInputAction.done,
+                                onFieldSubmitted: (_) => _submit(),
+                                decoration: InputDecoration(
+                                  labelText: l.captchaCode,
+                                ),
+                                validator: (value) =>
+                                    value == null || value.trim().isEmpty
+                                    ? l.requiredField
+                                    : null,
+                              ),
+                              const SizedBox(height: 8),
+                              Semantics(
+                                label: l.captchaCode,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: c.captcha == null
+                                      ? Text(
+                                          c.captchaLoading
+                                              ? l.loading
+                                              : l.errorCaptcha,
+                                        )
+                                      : Image.memory(
+                                          Uint8List.fromList(
+                                            c.captcha!.imageBytes,
+                                          ),
+                                          key: ValueKey(c.captcha!.key),
+                                          height: 64,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, _, _) =>
+                                              Text(l.errorProtocol),
+                                        ),
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  key: const Key('captcha-refresh'),
+                                  onPressed: c.submitting || c.captchaLoading
+                                      ? null
+                                      : c.refreshCaptcha,
+                                  child: Text(l.refreshCaptcha),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 24),
+                            AppButton(
+                              key: const Key('auth-submit'),
+                              label: c.registration ? l.register : l.login,
+                              onPressed: c.submitting ? null : _submit,
+                              isLoading: c.submitting,
+                            ),
+                          ],
                         ),
                       ),
                     ),

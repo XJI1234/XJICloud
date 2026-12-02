@@ -31,6 +31,12 @@ public final class CloudResourceConfigRules {
             case URL:
                 validateEndpoint(definition, text);
                 return new ParsedValue(text, text);
+            case REQUIRED_URL:
+                if (text.isEmpty()) {
+                    throw invalid(definition, "不能为空");
+                }
+                validateEndpoint(definition, text);
+                return new ParsedValue(text, text);
             case BOOLEAN: {
                 boolean value = parseBoolean(definition, text);
                 return new ParsedValue(Boolean.toString(value), value);

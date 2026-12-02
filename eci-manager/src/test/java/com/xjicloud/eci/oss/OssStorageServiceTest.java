@@ -2,15 +2,21 @@ package com.xjicloud.eci.oss;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.xjicloud.eci.config.OssProperties;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 class OssStorageServiceTest {
@@ -126,6 +132,53 @@ class OssStorageServiceTest {
         OssStorageService service = new OssStorageService(props);
         service.init();
         assertThatThrownBy(() -> service.presignPutUrl("k", "text/plain"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("OSS");
+    }
+
+    @Test
+    void objectSizeReturnsHeadContentLength() {
+        OssStorageService service = new OssStorageService(new OssProperties());
+        S3Client client = mock(S3Client.class);
+        when(client.headObject(any(HeadObjectRequest.class)))
+                .thenReturn(HeadObjectResponse.builder().contentLength(1024L).build());
+        service.swapClients(client, mock(S3Presigner.class));
+
+        assertThat(service.objectSize("outputs/job/model.ply")).isEqualTo(1024L);
+
+        ArgumentCaptor<HeadObjectRequest> request = ArgumentCaptor.forClass(HeadObjectRequest.class);
+        verify(client).headObject(request.capture());
+        assertThat(request.getValue().key()).isEqualTo("outputs/job/model.ply");
+    }
+
+    @Test
+    void objectSizeReturnsMinusOneForMissingObject() {
+        OssStorageService service = new OssStorageService(new OssProperties());
+        S3Client client = mock(S3Client.class);
+        when(client.headObject(any(HeadObjectRequest.class)))
+                .thenThrow(S3Exception.builder().statusCode(404).message("Not Found").build());
+        service.swapClients(client, mock(S3Presigner.class));
+
+        assertThat(service.objectSize("outputs/job/model.ply")).isEqualTo(-1L);
+    }
+
+    @Test
+    void objectSizePropagatesNonMissingErrors() {
+        OssStorageService service = new OssStorageService(new OssProperties());
+        S3Client client = mock(S3Client.class);
+        when(client.headObject(any(HeadObjectRequest.class)))
+                .thenThrow(S3Exception.builder().statusCode(403).message("AccessDenied").build());
+        service.swapClients(client, mock(S3Presigner.class));
+
+        assertThatThrownBy(() -> service.objectSize("outputs/job/model.ply"))
+                .isInstanceOf(S3Exception.class);
+    }
+
+    @Test
+    void objectSizeThrowsWhenOssIsNotConfigured() {
+        OssStorageService service = new OssStorageService(new OssProperties());
+
+        assertThatThrownBy(() -> service.objectSize("outputs/job/model.ply"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("OSS");
     }

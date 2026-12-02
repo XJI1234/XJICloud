@@ -28,7 +28,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @DataJpaTest
-@Import(TrainingDispatchService.class)
+@Import({TrainingDispatchService.class, TrainingCloudDefaultsFixtures.Config.class})
 @EnableConfigurationProperties(EciManagerProperties.class)
 @TestPropertySource(properties = {
         "xjicloud.eci-manager.base-url=http://127.0.0.1:1",

@@ -12,6 +12,7 @@ import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.EciManagerProperties;
 import com.xjicloud.config.SystemConfig;
 import com.xjicloud.config.SystemConfigRepository;
+import com.xjicloud.oss.OssStorageService;
 import java.net.URI;
 import java.time.Instant;
 import java.util.EnumMap;
@@ -480,17 +481,129 @@ class CloudAccessKeyResourceMigration implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        List<CloudAccessKey> migratedKeys = repository.findAllByOrderByCreatedAtDesc().stream()
-                .filter(key -> key.getResources().isEmpty())
-                .peek(key -> key.setResources(EnumSet.allOf(CloudResource.class)))
-                .toList();
-        if (!migratedKeys.isEmpty()) {
-            repository.saveAll(migratedKeys);
-            log.info("Migrated {} cloud access keys to resource bindings", migratedKeys.size());
-        }
-
         systemConfigRepository.findById(CloudAccessKeyService.LEGACY_CURRENT_CONFIG_KEY)
                 .ifPresent(this::migrateLegacyCurrentId);
+        splitSharedCredentials(repository.findAllByOrderByCreatedAtDesc());
+        importPlatformOssCredential();
+    }
+
+    /** 将旧的空绑定或 ECI+OSS 共享记录拆成独立 OSS/ECI 记录。 */
+    private void splitSharedCredentials(List<CloudAccessKey> keys) {
+        int splitCount = 0;
+        for (CloudAccessKey key : keys) {
+            boolean legacyUnbound = key.getResources().isEmpty();
+            boolean shared = key.getResources().contains(CloudResource.ECI_OPENAPI)
+                    && key.getResources().contains(CloudResource.OSS);
+            if (!legacyUnbound && !shared) {
+                continue;
+            }
+            CloudAccessKey eci = copyAsEci(key);
+            key.setResources(EnumSet.of(CloudResource.OSS));
+            key.setUpdatedAt(Instant.now());
+            repository.save(key);
+            CloudAccessKey savedEci = repository.save(eci);
+            UUID currentEciId = readCurrentId(CloudAccessKeyService.currentConfigKey(CloudResource.ECI_OPENAPI));
+            if (key.getId() != null && key.getId().equals(currentEciId)) {
+                saveCurrentId(CloudAccessKeyService.currentConfigKey(CloudResource.ECI_OPENAPI), savedEci.getId());
+            }
+            splitCount++;
+        }
+        if (splitCount > 0) {
+            log.info("Split {} legacy shared cloud access keys into OSS and ECI credentials", splitCount);
+        }
+    }
+
+    /** 从共享记录复制出独立 ECI 凭据。 */
+    private CloudAccessKey copyAsEci(CloudAccessKey source) {
+        CloudAccessKey eci = new CloudAccessKey();
+        eci.setName(uniqueName(source.getName() + " (ECI)"));
+        eci.setAccessKeyId(source.getAccessKeyId());
+        eci.setSecret(source.getSecret());
+        eci.setLabel(source.getLabel());
+        eci.setResources(EnumSet.of(CloudResource.ECI_OPENAPI));
+        Instant now = Instant.now();
+        eci.setCreatedAt(now);
+        eci.setUpdatedAt(now);
+        return eci;
+    }
+
+    /** 旧平台 OSS Key 首次导入为当前 OSS 凭据，旧 SystemConfig 原值保留。 */
+    private void importPlatformOssCredential() {
+        UUID currentId = readCurrentId(OssAccessCredentialService.OSS_CURRENT_CONFIG_KEY);
+        if (currentId != null && repository.findById(currentId)
+                .filter(CloudAccessKey::isBoundToOss)
+                .isPresent()) {
+            return;
+        }
+        String accessKeyId = configValue(OssStorageService.KEY_ACCESS_KEY);
+        String secret = configValue(OssStorageService.KEY_SECRET_KEY);
+        if (accessKeyId == null || secret == null || accessKeyId.contains("****") || secret.contains("****")) {
+            return;
+        }
+        CloudAccessKey key = new CloudAccessKey();
+        key.setName(uniqueName("Platform OSS"));
+        key.setAccessKeyId(accessKeyId);
+        key.setSecret(secret);
+        key.setLabel("");
+        key.setResources(EnumSet.of(CloudResource.OSS));
+        Instant now = Instant.now();
+        key.setCreatedAt(now);
+        key.setUpdatedAt(now);
+        CloudAccessKey saved = repository.save(key);
+        saveCurrentId(OssAccessCredentialService.OSS_CURRENT_CONFIG_KEY, saved.getId());
+        log.info("Imported legacy platform OSS credential as current OSS access credential");
+    }
+
+    /** 读取并校验指定当前凭据配置。 */
+    private UUID readCurrentId(String configKey) {
+        return systemConfigRepository.findById(configKey)
+                .map(SystemConfig::getConfigValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .map(value -> {
+                    try {
+                        return UUID.fromString(value);
+                    } catch (IllegalArgumentException ex) {
+                        return null;
+                    }
+                })
+                .orElse(null);
+    }
+
+    /** 读取非空 SystemConfig 值。 */
+    private String configValue(String key) {
+        return systemConfigRepository.findById(key)
+                .map(SystemConfig::getConfigValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .orElse(null);
+    }
+
+    /** 生成不超过 128 字符且不冲突的迁移名称。 */
+    private String uniqueName(String base) {
+        String normalized = base.length() > 128 ? base.substring(0, 128) : base;
+        if (!repository.existsByName(normalized)) {
+            return normalized;
+        }
+        int suffix = 2;
+        while (true) {
+            String suffixText = " (" + suffix + ")";
+            int prefixLength = Math.min(normalized.length(), 128 - suffixText.length());
+            String candidate = normalized.substring(0, prefixLength) + suffixText;
+            if (!repository.existsByName(candidate)) {
+                return candidate;
+            }
+            suffix++;
+        }
+    }
+
+    /** 写入当前凭据 ID。 */
+    private void saveCurrentId(String configKey, UUID id) {
+        SystemConfig config = new SystemConfig();
+        config.setConfigKey(configKey);
+        config.setConfigValue(id.toString());
+        config.setUpdatedAt(Instant.now());
+        systemConfigRepository.save(config);
     }
 
     private void migrateLegacyCurrentId(SystemConfig legacy) {

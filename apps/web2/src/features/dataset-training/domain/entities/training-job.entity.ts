@@ -1,3 +1,5 @@
+export type TrainingProvider = 'ALIYUN' | 'AUTODL'
+
 export type JobStatus =
   | 'PENDING'
   | 'UPLOADING'

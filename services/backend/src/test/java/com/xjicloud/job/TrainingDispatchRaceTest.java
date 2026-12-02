@@ -33,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @DataJpaTest
-@Import({TrainingDispatchService.class, TrainingJobService.class})
+@Import({TrainingDispatchService.class, TrainingJobService.class, TrainingCloudDefaultsFixtures.Config.class})
 @EnableConfigurationProperties(EciManagerProperties.class)
 @TestPropertySource(properties = {
         "xjicloud.eci-manager.base-url=http://127.0.0.1:1",
@@ -183,7 +183,10 @@ class TrainingDispatchRaceTest {
                 eciManagerClient,
                 ossStorageService,
                 properties,
-                sseService
+                sseService,
+                new org.springframework.core.io.DefaultResourceLoader(),
+                null,
+                TrainingCloudDefaultsFixtures.reader()
         );
     }
 }

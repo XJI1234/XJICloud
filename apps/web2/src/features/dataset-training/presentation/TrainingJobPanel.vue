@@ -5,7 +5,8 @@ import AppButton from '@/presentation/components/AppButton.vue'
 import { formatBytes } from '@/presentation/format'
 import { formatDomainError } from '@/presentation/errors'
 import { useDatasetTraining } from '@/features/dataset-training/presentation/composables/useDatasetTraining'
-import type { DatasetRow, TrainingJob } from '@/features/dataset-training/domain/entities/training-job.entity'
+import type { DatasetRow, TrainingJob, TrainingProvider } from '@/features/dataset-training/domain/entities/training-job.entity'
+import { DEFAULT_TRAINING_PROVIDER, TRAINING_PROVIDERS } from '@/features/dataset-training/domain/services/training-provider.service'
 
 const props = defineProps<{ projectId: string | null }>()
 const training = useDatasetTraining()
@@ -13,6 +14,7 @@ const { t } = useI18n()
 const rows = ref<DatasetRow[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
+const providerSelection = ref<Record<string, TrainingProvider>>({})
 let generation = 0
 let disposed = false
 
@@ -41,15 +43,32 @@ const stopWatch = training.watchHub.subscribe(() => {
   const jobs = training.watchHub.jobs()
   rows.value = rows.value.map(row => ({ ...row, job: row.job ? jobs.find(job => job.id === row.job?.id) ?? row.job : null }))
 })
-watch(() => props.projectId, () => { rows.value = []; training.watchHub.clear(); void refresh() })
+watch(() => props.projectId, () => { rows.value = []; providerSelection.value = {}; training.watchHub.clear(); void refresh() })
 onMounted(() => { void refresh() })
 onBeforeUnmount(() => { disposed = true; generation++; stopWatch(); training.watchHub.clear() })
 
-// Start training or repeat a terminal job.
+// The selection belongs to the next execution only; Aliyun is the default.
+function providerFor(row: DatasetRow): TrainingProvider {
+  return providerSelection.value[row.id] ?? DEFAULT_TRAINING_PROVIDER
+}
+function selectProvider(row: DatasetRow, event: Event) {
+  const value = (event.target as HTMLSelectElement).value as TrainingProvider
+  if (!TRAINING_PROVIDERS.includes(value)) return
+  providerSelection.value = { ...providerSelection.value, [row.id]: value }
+}
+function resetProvider(row: DatasetRow) {
+  const next = { ...providerSelection.value }
+  delete next[row.id]
+  providerSelection.value = next
+}
+
+// Start training or repeat a terminal job with the provider chosen for this execution.
 async function start(row: DatasetRow) {
   const projectId = props.projectId
-  const [error] = await training.startTraining(row.id)
+  const provider = providerFor(row)
+  const [error] = await training.startTraining(row.id, provider)
   if (disposed || projectId !== props.projectId) return
+  resetProvider(row)
   if (error) { errorMessage.value = formatDomainError(t, error); return }
   await refresh()
 }
@@ -94,6 +113,15 @@ function canMutate(job: TrainingJob | null) {
           </div>
           <div class="training-job-item__header-actions">
             <span class="cloud-badge cloud-badge--info">{{ row.status === 'UPLOADING' ? t('training.status.uploading') : row.job ? t('training.status.' + row.job.status.toLowerCase()) : t('dataset.ready') + ' · ' + t('dataset.untrained') }}</span>
+            <select
+              v-if="canStart(row)"
+              class="training-provider-select"
+              :value="providerFor(row)"
+              :aria-label="t('training.providerLabel')"
+              @change="selectProvider(row, $event)"
+            >
+              <option v-for="provider in TRAINING_PROVIDERS" :key="provider" :value="provider">{{ t('training.provider.' + provider.toLowerCase()) }}</option>
+            </select>
             <AppButton v-if="canStart(row)" compact @click="start(row)">{{ t('dataset.startTraining') }}</AppButton>
             <AppButton compact :disabled="!canMutate(row.job)" @click="mutate(row)">{{ row.job && training.isActiveJob(row.job.status) ? t('training.cancelRecord') : t('training.deleteRecord') }}</AppButton>
           </div>

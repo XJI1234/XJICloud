@@ -2,11 +2,15 @@ package com.xjicloud.eci.task;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.eci.common.BusinessException;
+import com.xjicloud.eci.config.CloudResourceConfigSnapshot;
 import com.xjicloud.eci.config.OssProperties;
 import com.xjicloud.eci.oss.OssStorageService;
+import com.xjicloud.eci.provider.CloudProviders;
 import com.xjicloud.eci.task.storage.TaskStorageRequest;
 import com.xjicloud.eci.task.storage.TaskStorageResolver;
 import java.util.List;
@@ -18,6 +22,78 @@ import org.springframework.http.HttpStatus;
 class TaskStorageResolverTest {
 
     private static final UUID TASK_ID = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
+    private static final String PUBLIC_ENDPOINT = "https://public-oss.example.com";
+    private static final String ECI_ENDPOINT = "https://eci-oss.internal.example.com";
+    private static final String AUTODL_ENDPOINT = "https://autodl-oss.example.com";
+
+    @Test
+    void eciTrainingSignsWithEciEndpointAndInjectsItIntoEnv() throws Exception {
+        TaskStorageRequest storage = new TaskStorageRequest();
+        storage.setMode("keys");
+        storage.setOutputKey("outputs/job/result.bin");
+        storage.setInputKeys(List.of("datasets/job/images/001.jpg"));
+
+        Map<String, String> env = resolver(configuredOss())
+                .resolveAndBuildEnv(
+                        TASK_ID,
+                        CloudProviders.ECI,
+                        storage,
+                        Map.of(),
+                        providerEndpointSnapshot(ECI_ENDPOINT, AUTODL_ENDPOINT)
+                );
+
+        assertThat(env.get("XJI_OSS_ENDPOINT")).isEqualTo(ECI_ENDPOINT);
+        assertThat(env.get("XJI_OUTPUT_UPLOAD_URL"))
+                .contains("eci-oss.internal.example.com")
+                .doesNotContain("public-oss.example.com", "autodl-oss.example.com");
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL"))
+                .contains("eci-oss.internal.example.com")
+                .doesNotContain("public-oss.example.com", "autodl-oss.example.com");
+        assertThat(new ObjectMapper().readTree(env.get("XJI_INPUT_FILES_JSON"))
+                .get(0).get("downloadUrl").asText())
+                .contains("eci-oss.internal.example.com")
+                .doesNotContain("public-oss.example.com", "autodl-oss.example.com");
+    }
+
+    @Test
+    void autodlTrainingSignsWithAutodlEndpointAndInjectsItIntoEnv() {
+        Map<String, String> env = resolver(configuredOss())
+                .resolveAndBuildEnv(
+                        TASK_ID,
+                        CloudProviders.AUTODL,
+                        testMode(),
+                        Map.of(),
+                        providerEndpointSnapshot(ECI_ENDPOINT, AUTODL_ENDPOINT)
+                );
+
+        assertThat(env.get("XJI_OSS_ENDPOINT")).isEqualTo(AUTODL_ENDPOINT);
+        assertThat(env.get("XJI_OUTPUT_UPLOAD_URL"))
+                .contains("autodl-oss.example.com")
+                .doesNotContain("public-oss.example.com", "eci-oss.internal.example.com");
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL"))
+                .contains("autodl-oss.example.com")
+                .doesNotContain("public-oss.example.com", "eci-oss.internal.example.com");
+    }
+
+    @Test
+    void blankProviderEndpointsFallBackToPublicEndpoint() {
+        TaskStorageResolver resolver = resolver(configuredOss());
+        CloudResourceConfigSnapshot.Oss snapshot = providerEndpointSnapshot("  ", "");
+
+        Map<String, String> eciEnv = resolver.resolveAndBuildEnv(
+                TASK_ID, CloudProviders.ECI, testMode(), Map.of(), snapshot);
+        Map<String, String> autodlEnv = resolver.resolveAndBuildEnv(
+                TASK_ID, CloudProviders.AUTODL, testMode(), Map.of(), snapshot);
+
+        assertThat(eciEnv.get("XJI_OSS_ENDPOINT")).isEqualTo(PUBLIC_ENDPOINT);
+        assertThat(autodlEnv.get("XJI_OSS_ENDPOINT")).isEqualTo(PUBLIC_ENDPOINT);
+        assertThat(eciEnv.get("XJI_OUTPUT_UPLOAD_URL"))
+                .contains("public-oss.example.com")
+                .doesNotContain("eci-oss.internal.example.com", "autodl-oss.example.com");
+        assertThat(autodlEnv.get("XJI_OUTPUT_UPLOAD_URL"))
+                .contains("public-oss.example.com")
+                .doesNotContain("eci-oss.internal.example.com", "autodl-oss.example.com");
+    }
 
     @Test
     void rejectsStorageWhenOssDisabled() {
@@ -34,6 +110,7 @@ class TaskStorageResolverTest {
         OssProperties props = new OssProperties();
         props.setEnabled(true);
         props.setEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
+        props.setPublicEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
         props.setAccessKey("ak");
         props.setSecretKey("sk");
         // bucket empty → not configured
@@ -48,6 +125,7 @@ class TaskStorageResolverTest {
         OssProperties props = new OssProperties();
         props.setEnabled(true);
         props.setEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
+        props.setPublicEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
         props.setRegion("cn-hangzhou");
         props.setBucket("test-bucket");
         props.setPresignExpirationMinutes(60);
@@ -67,6 +145,7 @@ class TaskStorageResolverTest {
         OssProperties props = new OssProperties();
         props.setEnabled(true);
         props.setEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
+        props.setPublicEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
         props.setBucket("test-bucket");
         TaskStorageResolver resolver = new TaskStorageResolver(
                 props, new OssStorageService(props), new ObjectMapper());
@@ -87,6 +166,11 @@ class TaskStorageResolverTest {
         assertThat(env.get("XJI_OSS_BUCKET")).isEqualTo("test-bucket");
         assertThat(env.get("XJI_OSS_REGION")).isEqualTo("cn-hangzhou");
         assertThat(env.get("XJI_TASK_ID")).isEqualTo(TASK_ID.toString());
+        assertThat(env.get("XJI_COMPLETION_OSS_KEY"))
+                .isEqualTo("eci-test/" + TASK_ID + "/output.txt" + TaskStorageResolver.COMPLETION_KEY_SUFFIX);
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL")).isNotBlank();
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL"))
+                .isNotEqualTo(env.get("XJI_OUTPUT_UPLOAD_URL"));
         assertThat(env).doesNotContainKey("XJI_INPUT_FILES_JSON");
     }
 
@@ -101,6 +185,8 @@ class TaskStorageResolverTest {
         Map<String, String> env = resolver.resolveAndBuildEnv(TASK_ID, storage, Map.of());
         assertThat(env.get("XJI_OUTPUT_OSS_KEY")).isEqualTo("outputs/job/result.bin");
         assertThat(env.get("XJI_OUTPUT_UPLOAD_URL")).isNotBlank();
+        assertThat(env.get("XJI_COMPLETION_OSS_KEY")).isEqualTo("outputs/job/result.bin.completed");
+        assertThat(env.get("XJI_COMPLETION_UPLOAD_URL")).isNotBlank();
         String json = env.get("XJI_INPUT_FILES_JSON");
         assertThat(json).isNotBlank();
         assertThat(json).contains("datasets/job/images/001.jpg");
@@ -213,12 +299,25 @@ class TaskStorageResolverTest {
         OssProperties props = new OssProperties();
         props.setEnabled(true);
         props.setEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
+        props.setPublicEndpoint("https://oss-cn-hangzhou.aliyuncs.com");
         props.setRegion("cn-hangzhou");
         props.setBucket("test-bucket");
         props.setAccessKey("test-access-key");
         props.setSecretKey("test-secret-key");
         props.setPresignExpirationMinutes(60);
         return props;
+    }
+
+    private static CloudResourceConfigSnapshot.Oss providerEndpointSnapshot(
+            String eciEndpoint, String autodlEndpoint) {
+        CloudResourceConfigSnapshot.Oss snapshot = mock(CloudResourceConfigSnapshot.Oss.class);
+        when(snapshot.enabled()).thenReturn(true);
+        when(snapshot.publicEndpoint()).thenReturn(PUBLIC_ENDPOINT);
+        when(snapshot.endpoint()).thenReturn(eciEndpoint);
+        when(snapshot.autodlEndpoint()).thenReturn(autodlEndpoint);
+        when(snapshot.region()).thenReturn("cn-hangzhou");
+        when(snapshot.bucket()).thenReturn("test-bucket");
+        return snapshot;
     }
 
     private static OssProperties disabledOss() {

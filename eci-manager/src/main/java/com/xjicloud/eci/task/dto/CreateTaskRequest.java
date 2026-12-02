@@ -1,5 +1,6 @@
 package com.xjicloud.eci.task.dto;
 
+import com.xjicloud.eci.provider.AutodlDeploymentSpec;
 import com.xjicloud.eci.task.storage.TaskStorageRequest;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,10 @@ public class CreateTaskRequest {
 
     /** 可选；同一值在任务记录中只受理一次。 */
     private String clientRequestId;
+    /** 云服务：ECI（省略时）或 AUTODL。 */
+    private String provider;
+    /** {@code provider=AUTODL} 时的官方 container_template 参数。 */
+    private AutodlDeploymentSpec autodl;
     private String name;
     /** 必填：完整镜像地址。 */
     private String image;
@@ -41,6 +46,22 @@ public class CreateTaskRequest {
 
     public void setClientRequestId(String clientRequestId) {
         this.clientRequestId = clientRequestId;
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public void setProvider(String provider) {
+        this.provider = provider;
+    }
+
+    public AutodlDeploymentSpec getAutodl() {
+        return autodl;
+    }
+
+    public void setAutodl(AutodlDeploymentSpec autodl) {
+        this.autodl = autodl;
     }
 
     public String getName() {

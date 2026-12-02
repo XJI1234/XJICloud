@@ -126,6 +126,12 @@ public class TrainingJobService {
 
     @Transactional
     public JobResponse retryJob(UUID jobId) {
+        return retryJob(jobId, TrainingProvider.ALIYUN);
+    }
+
+    /** 重试：为数据集开启新的当前执行，并记录本次选择的云服务商。 */
+    @Transactional
+    public JobResponse retryJob(UUID jobId, TrainingProvider provider) {
         TrainingJob job = requireJobForUpdate(jobId);
         if (job.getStatus() != JobStatus.FAILED && job.getStatus() != JobStatus.CANCELLED && job.getStatus() != JobStatus.COMPLETED) {
             throw new BusinessException("仅已完成、失败或已取消的任务可重试");
@@ -144,7 +150,14 @@ public class TrainingJobService {
         job.setOutputDownloadUrl(null);
         job.setWorkerId(null);
         job.setDispatchAttempt(job.getDispatchAttempt() + 1);
-        job.setClientRequestId(UUID.randomUUID().toString());
+        String executionId = UUID.randomUUID().toString();
+        job.setClientRequestId(executionId);
+        job.setProvider(provider);
+        if (job.getDatasetId() != null) {
+            // 新执行使用独立产物路径，旧执行的模型不再属于本次证据。
+            job.setOutputOssKey(ossStorageService.buildOutputKey(
+                    job.getProjectId(), job.getDatasetId(), jobId, executionId));
+        }
         job.setEciTaskId(null);
         job.setDispatchClaimActive(false);
         job.setDispatchClaimToken(null);
@@ -240,6 +253,9 @@ public class TrainingJobService {
                 job.getDatasetId(),
                 job.getName(),
                 job.getName(),
+                // 当前执行身份：开始或重试时生成，重试后与上一次不同
+                job.getClientRequestId(),
+                job.getProvider(),
                 job.getStatus(),
                 job.getProgress(),
                 job.getStage(),

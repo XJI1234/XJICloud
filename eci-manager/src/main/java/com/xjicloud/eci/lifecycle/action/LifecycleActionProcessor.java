@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.eci.config.EciProperties;
 import com.xjicloud.eci.instance.EciInstanceEntity;
 import com.xjicloud.eci.instance.EciInstanceRepository;
+import com.xjicloud.eci.provider.AutodlDeploymentSpec;
 import com.xjicloud.eci.provider.CloudInstanceView;
 import com.xjicloud.eci.provider.CloudOperationException;
+import com.xjicloud.eci.provider.CloudProviders;
 import com.xjicloud.eci.provider.CloudOperationKind;
 import com.xjicloud.eci.provider.CreateSpec;
 import com.xjicloud.eci.provider.EciProvider;
@@ -38,6 +40,13 @@ public class LifecycleActionProcessor {
     private final EciProperties properties;
     private final Clock clock;
     private final EciTaskRepository taskRepository;
+    /** provider 路由；单测直接构造时为 null，回退到 {@link #provider}。 */
+    private CloudProviders cloudProviders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCloudProviders(CloudProviders cloudProviders) {
+        this.cloudProviders = cloudProviders;
+    }
 
     public LifecycleActionProcessor(
             LifecycleActionRepository actionRepository,
@@ -84,10 +93,11 @@ public class LifecycleActionProcessor {
             return;
         }
 
+        EciProvider instanceProvider = providerFor(instance);
         if (action.getPhase() == LifecycleActionPhase.DELETE_REQUEST) {
-            requestCloudDelete(action, leaseToken, cloudId, instance.getRegionId());
+            requestCloudDelete(action, leaseToken, cloudId, instance.getRegionId(), instanceProvider);
         } else if (action.getPhase() == LifecycleActionPhase.WAIT_DELETED) {
-            pollCloudDeletion(action, leaseToken, cloudId, instance.getRegionId());
+            pollCloudDeletion(action, leaseToken, cloudId, instance.getRegionId(), instanceProvider);
         } else {
             recordFailure(action, leaseToken,
                     new IllegalStateException("unsupported DELETE phase: " + action.getPhase()));
@@ -152,7 +162,7 @@ public class LifecycleActionProcessor {
             if (!actionService.markCreateCallStarted(action.getId(), leaseToken)) {
                 return;
             }
-            String cloudId = provider.create(spec, action.getClientToken());
+            String cloudId = providerFor(instance).create(spec, action.getClientToken());
             actionService.acceptCreate(action.getId(), leaseToken, cloudId);
         } catch (CloudOperationException exception) {
             if (exception.kind() == CloudOperationKind.REJECTED) {
@@ -171,9 +181,10 @@ public class LifecycleActionProcessor {
             actionService.retryCreate(action.getId(), leaseToken, "CREATE accepted without cloudInstanceId");
             return;
         }
+        EciProvider instanceProvider = providerFor(instance);
         CloudInstanceView view;
         try {
-            view = provider.describe(instance.getCloudInstanceId(), instance.getRegionId());
+            view = instanceProvider.describe(instance.getCloudInstanceId(), instance.getRegionId());
         } catch (Exception exception) {
             actionService.retryCreate(action.getId(), leaseToken, messageOf(exception));
             return;
@@ -185,7 +196,8 @@ public class LifecycleActionProcessor {
             String reason = view.statusDetail() == null ? view.status() : view.statusDetail();
             FailureCaptureSettings settings = failureCaptureSettings(instance);
             actionService.completeCreateFailedAndRequestDelete(action.getId(), leaseToken, reason,
-                    fetchLogSafe(instance.getCloudInstanceId(), settings.tailLines(), instance.getRegionId()),
+                    fetchLogSafe(instanceProvider, instance.getCloudInstanceId(), settings.tailLines(),
+                            instance.getRegionId()),
                     view.status(), view.statusDetail(), settings.graceSec());
         } else {
             actionService.waitForRunning(action.getId(), leaseToken, view.status(), view.statusDetail());
@@ -205,9 +217,9 @@ public class LifecycleActionProcessor {
         return new FailureCaptureSettings(tailLines, Math.max(0, graceSec));
     }
 
-    private String fetchLogSafe(String cloudInstanceId, int tailLines, String regionId) {
+    private String fetchLogSafe(EciProvider instanceProvider, String cloudInstanceId, int tailLines, String regionId) {
         try {
-            String logTail = provider.fetchContainerLog(cloudInstanceId, tailLines, regionId);
+            String logTail = instanceProvider.fetchContainerLog(cloudInstanceId, tailLines, regionId);
             return logTail == null || logTail.isBlank() ? null : logTail;
         } catch (Exception exception) {
             log.warn("fetchContainerLog failed cloudInstanceId={}: {}", cloudInstanceId, exception.getMessage());
@@ -215,11 +227,26 @@ public class LifecycleActionProcessor {
         }
     }
 
+    private EciProvider providerFor(EciInstanceEntity instance) {
+        return cloudProviders == null ? provider : cloudProviders.forName(instance.getProvider());
+    }
+
     private CreateSpec createSpec(EciInstanceEntity instance) {
+        // 旧行 provider 为空：保持 CreateSpec.provider=null（按 ECI 处理），不改写历史语义。
+        String providerName = instance.getProvider() == null || instance.getProvider().isBlank()
+                ? null : CloudProviders.normalize(instance.getProvider());
+        boolean autodl = CloudProviders.AUTODL.equals(providerName);
+        AutodlDeploymentSpec autodlSpec = null;
+        if (autodl) {
+            autodlSpec = readAutodlSpec(instance);
+            if (autodlSpec == null) {
+                throw new IllegalArgumentException("AutoDL 创建参数缺失（autodl 为空）");
+            }
+        }
         String regionId = instance.getRegionId();
         String vswitchId = instance.getVswitchId();
         String securityGroupId = instance.getSecurityGroupId();
-        if (!properties.isMock()) {
+        if (!properties.isMock() && !autodl) {
             // 在写入未知调用标记前校验，并固定旧行的回退值，避免 Provider 再读取变化后的配置。
             regionId = requireCreateNetworkValue("regionId",
                     regionId != null ? regionId : properties.getRegionId());
@@ -244,7 +271,21 @@ public class LifecycleActionProcessor {
                 regionId,
                 instance.getVpcId(),
                 vswitchId,
-                securityGroupId);
+                securityGroupId,
+                providerName,
+                autodlSpec);
+    }
+
+    private AutodlDeploymentSpec readAutodlSpec(EciInstanceEntity instance) {
+        String json = instance.getAutodlSpecJson();
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return OBJECT_MAPPER.readValue(json, AutodlDeploymentSpec.class);
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("invalid persisted AutoDL spec JSON", exception);
+        }
     }
 
     private static String requireCreateNetworkValue(String fieldName, String value) {
@@ -297,9 +338,10 @@ public class LifecycleActionProcessor {
     }
 
     private void requestCloudDelete(
-            LifecycleActionEntity action, UUID leaseToken, String cloudId, String regionId) {
+            LifecycleActionEntity action, UUID leaseToken, String cloudId, String regionId,
+            EciProvider instanceProvider) {
         try {
-            provider.delete(cloudId, regionId);
+            instanceProvider.delete(cloudId, regionId);
         } catch (Exception exception) {
             recordFailure(action, leaseToken, exception);
             return;
@@ -314,10 +356,11 @@ public class LifecycleActionProcessor {
     }
 
     private void pollCloudDeletion(
-            LifecycleActionEntity action, UUID leaseToken, String cloudId, String regionId) {
+            LifecycleActionEntity action, UUID leaseToken, String cloudId, String regionId,
+            EciProvider instanceProvider) {
         CloudInstanceView view;
         try {
-            view = provider.describe(cloudId, regionId);
+            view = instanceProvider.describe(cloudId, regionId);
         } catch (Exception exception) {
             recordFailure(action, leaseToken, exception);
             return;
@@ -374,6 +417,10 @@ public class LifecycleActionProcessor {
                 retry.getRetryInitialSec(), retry.getRetryMaxSec());
         actionService.updateDeleteStep(action.getId(), leaseToken, action.getUpdatedAt(), action.getPhase(),
                 nextAttemptAt, attemptCount, error);
+        // 清理失败保留在实例快照上：任务保持 CANCELLING/未确认清理，原因可观察。
+        if (action.getInstanceId() != null) {
+            actionService.recordProviderStatus(action.getInstanceId(), "CleanupError", error);
+        }
     }
 
     private record FailureCaptureSettings(int tailLines, int graceSec) {

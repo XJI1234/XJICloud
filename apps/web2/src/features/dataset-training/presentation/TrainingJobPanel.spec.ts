@@ -5,7 +5,8 @@ import type { Web2Container } from '@/app/container.types'
 import { createJobWatchHub } from '@/features/dataset-training/application/job-watch-hub'
 import type { DatasetRow, TrainingJob } from '@/features/dataset-training/domain/entities/training-job.entity'
 import type { TrainingJobRepository } from '@/features/dataset-training/domain/repositories/training-job.repository'
-import { ok, type Result } from '@/shared/result'
+import { err, ok, type Result } from '@/shared/result'
+import { DomainError } from '@/shared/domain-error'
 import { CONTAINER_KEY } from '@/shared/di'
 import TrainingJobPanel from './TrainingJobPanel.vue'
 
@@ -271,4 +272,270 @@ describe('TrainingJobPanel mutation ownership', () => {
       }
     },
   )
+})
+
+// A dataset that has been uploaded but never trained: the start action is available.
+function untrainedDataset(id = 'dataset-1'): DatasetRow {
+  return {
+    id,
+    projectId: 'project-1',
+    name: id,
+    status: 'READY',
+    imageCount: 1,
+    sizeBytes: 1024,
+    createdAt: '2026-10-18T09:00:00Z',
+    updatedAt: '2026-10-18T09:00:00Z',
+    job: null,
+  }
+}
+
+// Mount the panel through the real composable with an isolated training repository.
+async function mountTrainingPanel(options: {
+  rows: DatasetRow[]
+  startTraining: NonNullable<TrainingJobRepository['startTraining']>
+}) {
+  const listDatasets = vi.fn(async () => ok(options.rows))
+  const rowsJob = () => options.rows.find(row => row.job)?.job ?? job('job-1', 'project-1')
+  const jobs = {
+    listDatasets,
+    getById: async () => ok(rowsJob()),
+    cancel: async () => ok(rowsJob()),
+    startTraining: options.startTraining,
+  } as unknown as TrainingJobRepository
+  const jobWatch = createJobWatchHub({ jobs, events: { subscribe: () => () => undefined } })
+  const container = {
+    jobs,
+    objectStorage: { put: async () => undefined },
+    jobWatch,
+  } as unknown as Web2Container
+  const root = document.createElement('div')
+  const app = createApp(TrainingJobPanel, { projectId: 'project-1' })
+  app.provide(CONTAINER_KEY, container)
+  app.use(i18n)
+  app.mount(root)
+  await flushPromises()
+  return { app, root, listDatasets }
+}
+
+// The cloud selector shares the row with the start action.
+function providerSelect(root: HTMLElement): HTMLSelectElement {
+  const selects = root.querySelectorAll<HTMLSelectElement>('select')
+  expect(selects).toHaveLength(1)
+  return selects[0]
+}
+
+function startTrainingButton(root: HTMLElement): HTMLButtonElement {
+  const label = String(i18n.global.t('dataset.startTraining'))
+  const buttons = [...root.querySelectorAll('button')].filter(button => button.textContent?.trim() === label)
+  expect(buttons).toHaveLength(1)
+  return buttons[0]
+}
+
+function terminalJob(): TrainingJob {
+  return { ...job('job-1', 'project-1'), status: 'FAILED', progress: 0, stage: 'failed' }
+}
+
+describe('TrainingJobPanel cloud provider selection', () => {
+  it('offers Aliyun and AutoDL on the start action, defaulting to Aliyun', async () => {
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
+    const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
+
+    try {
+      const select = providerSelect(root)
+      expect(select.value).toBe('ALIYUN')
+      expect(select.getAttribute('aria-label')).toBe('云服务')
+      expect([...select.options].map(option => option.textContent?.trim())).toEqual(['阿里云', 'AutoDL'])
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('submits the default Aliyun provider from the start action', async () => {
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
+    const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
+
+    try {
+      startTrainingButton(root).click()
+      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledWith('dataset-1', 'ALIYUN'))
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('submits AutoDL when the user selects it for this execution', async () => {
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
+    const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
+
+    try {
+      const select = providerSelect(root)
+      select.value = 'AUTODL'
+      select.dispatchEvent(new Event('change'))
+      await nextTick()
+      startTrainingButton(root).click()
+      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledWith('dataset-1', 'AUTODL'))
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('starts every retry from Aliyun instead of silently reusing the previous choice', async () => {
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(terminalJob()))
+    const { app, root } = await mountTrainingPanel({
+      rows: [{ ...untrainedDataset(), job: terminalJob() }],
+      startTraining,
+    })
+
+    try {
+      let select = providerSelect(root)
+      select.value = 'AUTODL'
+      select.dispatchEvent(new Event('change'))
+      await nextTick()
+      startTrainingButton(root).click()
+      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledTimes(1))
+      await flushPromises()
+      expect(startTraining).toHaveBeenNthCalledWith(1, 'dataset-1', 'AUTODL')
+
+      select = providerSelect(root)
+      expect(select.value).toBe('ALIYUN')
+      startTrainingButton(root).click()
+      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledTimes(2))
+      expect(startTraining).toHaveBeenNthCalledWith(2, 'dataset-1', 'ALIYUN')
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('shows an unavailable AutoDL rejection without pretending the execution is queued', async () => {
+    const rejection = new DomainError('NETWORK', 'AutoDL 私有云不可用：未配置访问凭据', { status: 503 })
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => err(rejection))
+    const { app, root, listDatasets } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
+
+    try {
+      const select = providerSelect(root)
+      select.value = 'AUTODL'
+      select.dispatchEvent(new Event('change'))
+      await nextTick()
+      startTrainingButton(root).click()
+      await vi.waitFor(() => expect(root.textContent).toContain('AutoDL 私有云不可用：未配置访问凭据'))
+      expect(root.textContent).not.toContain(String(i18n.global.t('training.status.queued')))
+      expect(root.textContent).toContain(String(i18n.global.t('dataset.untrained')))
+      expect(listDatasets).toHaveBeenCalledTimes(1)
+      expect(startTrainingButton(root).disabled).toBe(false)
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('shows the server rejection for an active execution', async () => {
+    const rejection = new DomainError('NETWORK', '该数据集已有进行中的训练，请先等待完成或取消后再开始', { status: 409 })
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => err(rejection))
+    const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
+
+    try {
+      startTrainingButton(root).click()
+      await vi.waitFor(() => expect(root.textContent).toContain('该数据集已有进行中的训练'))
+      expect(root.textContent).not.toContain(String(i18n.global.t('training.status.queued')))
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('keeps the server message when an accepted execution cannot reach AutoDL', async () => {
+    const unavailable = {
+      ...job('job-1', 'project-1'),
+      status: 'QUEUED' as const,
+      stage: 'queued',
+      message: '默认配置不可用: AutoDL 默认配置缺失: training.clouds.autodl.image-uuid',
+    }
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(unavailable))
+    const { app, root } = await mountTrainingPanel({ rows: [{ ...untrainedDataset(), job: unavailable }], startTraining })
+
+    try {
+      // The failure feedback comes from the server's current execution, not from local wording.
+      await vi.waitFor(() => expect(root.textContent).toContain('AutoDL 默认配置缺失'))
+      expect(root.querySelector('select')).toBeNull()
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('returns to the default cloud choice when the panel changes project', async () => {
+    const projectId = ref<string | null>('project-1')
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
+    const listDatasets = vi.fn(async () => ok([untrainedDataset()]))
+    const jobs = {
+      listDatasets,
+      getById: async () => ok(job('job-1', 'project-1')),
+      cancel: async () => ok(job('job-1', 'project-1')),
+      startTraining,
+    } as unknown as TrainingJobRepository
+    const jobWatch = createJobWatchHub({ jobs, events: { subscribe: () => () => undefined } })
+    const container = {
+      jobs,
+      objectStorage: { put: async () => undefined },
+      jobWatch,
+    } as unknown as Web2Container
+    const root = document.createElement('div')
+    const app = createApp(defineComponent(() => () => h(TrainingJobPanel, { projectId: projectId.value })))
+    app.provide(CONTAINER_KEY, container)
+    app.use(i18n)
+    app.mount(root)
+
+    try {
+      await flushPromises()
+      const select = providerSelect(root)
+      select.value = 'AUTODL'
+      select.dispatchEvent(new Event('change'))
+      await nextTick()
+      expect(providerSelect(root).value).toBe('AUTODL')
+
+      projectId.value = 'project-2'
+      await nextTick()
+      await flushPromises()
+      expect(providerSelect(root).value).toBe('ALIYUN')
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
+
+  it('keeps the existing status display and never offers image or resource choices', async () => {
+    const completed = { ...job('job-1', 'project-1'), downloadUrl: 'http://oss.test/model.ply', progress: 100 }
+    const running = { ...job('job-2', 'project-1'), status: 'RUNNING' as const, progress: 35, stage: 'training' }
+    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(completed))
+    const { app, root } = await mountTrainingPanel({
+      rows: [
+        untrainedDataset(),
+        { ...untrainedDataset('dataset-2'), job: completed },
+        { ...untrainedDataset('dataset-3'), job: running },
+      ],
+      startTraining,
+    })
+
+    try {
+      // Only datasets that can be (re)started show the cloud choice; the running one shows no submit controls.
+      const selects = root.querySelectorAll('select')
+      expect(selects).toHaveLength(2)
+      for (const select of selects) {
+        expect([...select.options].map(option => option.value)).toEqual(['ALIYUN', 'AUTODL'])
+      }
+      expect(root.querySelectorAll('input')).toHaveLength(0)
+      expect(root.textContent).not.toMatch(/镜像|GPU|CPU|内存|规格/)
+      expect(root.textContent).toContain(String(i18n.global.t('training.status.completed')))
+      expect(root.textContent).toContain('100%')
+      expect(root.textContent).toContain(String(i18n.global.t('training.status.running')))
+      expect(root.textContent).toContain('35%')
+      expect(root.querySelector('a[href="http://oss.test/model.ply"]')).toBeTruthy()
+    } finally {
+      app.unmount()
+      root.remove()
+    }
+  })
 })

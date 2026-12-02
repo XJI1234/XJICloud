@@ -40,6 +40,7 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
     private final ObjectProvider<EciProvider> eciProvider;
     private final ObjectProvider<OssStorageService> ossStorageService;
     private final RuntimeCredentialTester tester;
+    private final AutodlCredentialTester autodlTester;
     @Autowired(required = false)
     private CloudResourceConfigService runtimeCoordinator;
     private TransactionTemplate transactionTemplate;
@@ -50,13 +51,15 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
             OssProperties ossProperties,
             ObjectProvider<EciProvider> eciProvider,
             ObjectProvider<OssStorageService> ossStorageService,
-            RuntimeCredentialTester tester) {
+            RuntimeCredentialTester tester,
+            AutodlCredentialTester autodlTester) {
         this.repository = repository;
         this.eciProperties = eciProperties;
         this.ossProperties = ossProperties;
         this.eciProvider = eciProvider;
         this.ossStorageService = ossStorageService;
         this.tester = tester;
+        this.autodlTester = autodlTester;
     }
 
     @Autowired(required = false)
@@ -88,6 +91,11 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
         return "current." + resource.name() + ".secret";
     }
 
+    /** AutoDL 私有云弹性部署单 Token 的配置键。 */
+    static String autodlTokenKey() {
+        return "current." + AliyunResource.AUTODL.name() + ".token";
+    }
+
     /** 行不存在且 properties 非空才写入。 */
     public void seedIfAbsent() {
         coordinate(() -> {
@@ -100,6 +108,11 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
     public void afterSingletonsInstantiated() {
         seedIfAbsent();
         applyPersistedOssKeys();
+    }
+
+    /** 当前 AutoDL Token（未配置为空串）；provider 每次调云现读，PUT 后即时生效。 */
+    public String autodlToken() {
+        return coordinate(() -> read(autodlTokenKey()));
     }
 
     public AccessKeyPair currentPair(AliyunResource resource) {
@@ -127,18 +140,22 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
             Map<String, RuntimeResourceStatus> resources = new LinkedHashMap<>();
             resources.put(AliyunResource.ECI_OPENAPI.name(), eciStatus());
             resources.put(AliyunResource.OSS.name(), ossStatus());
+            resources.put(AliyunResource.AUTODL.name(), autodlStatus());
             return new RuntimeCredentialsResponse(eciProperties.isMock(), resources);
         });
     }
 
     /**
-     * 测通草稿或已保存当前钥。只读 {@link #currentPair}，不写库、不热切。
+     * 测通草稿或已保存当前凭据。只读当前钥/当前 Token，不写库、不热切。
      */
     public RuntimeCredentialTestResult test(PutRuntimeCredentialRequest request) {
         if (request == null) {
             throw new BusinessException("resource 必填");
         }
         AliyunResource resource = parseResource(request.getResource());
+        if (resource == AliyunResource.AUTODL) {
+            return coordinate(() -> autodlTester.test(request.getToken(), read(autodlTokenKey())));
+        }
         return tester.test(
                 request.getResource(),
                 request.getAccessKeyId(),
@@ -160,6 +177,9 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
             throw new BusinessException("resource 必填");
         }
         AliyunResource resource = parseResource(request.getResource());
+        if (resource == AliyunResource.AUTODL) {
+            return putAutodlToken(request.getToken());
+        }
         AccessKeyPair pair = new AccessKeyPair(request.getAccessKeyId(), request.getAccessKeySecret());
         if (!pair.isComplete()) {
             throw new BusinessException("accessKeyId 与 accessKeySecret 必须成对非空");
@@ -174,6 +194,19 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
         log.info("runtime credential updated resource={} akHint={} mode={}",
                 resource, status != null ? status.getAccessKeyHint() : "", status != null ? status.getMode() : "");
         return response;
+    }
+
+    /**
+     * 保存 AutoDL Token。调用方每次用当前 Token 调云，替换后即时生效，无需重建客户端。
+     */
+    private RuntimeCredentialsResponse putAutodlToken(String token) {
+        if (!StringUtils.hasText(token)) {
+            throw new BusinessException("resource=AUTODL 时 token 必填");
+        }
+        String value = token.trim();
+        write(autodlTokenKey(), value);
+        log.info("runtime credential updated resource=AUTODL tokenHint={}", CredentialHint.mask(value));
+        return snapshot();
     }
 
     private void applyToClient(AliyunResource resource, String accessKeyId, String accessKeySecret) {
@@ -244,6 +277,15 @@ public class RuntimeCredentialService implements SmartInitializingSingleton {
             return new RuntimeResourceStatus(false, "", null);
         }
         return new RuntimeResourceStatus(true, CredentialHint.mask(pair.accessKeyId()), AliyunCredentialMode.STATIC_AK.name());
+    }
+
+    private RuntimeResourceStatus autodlStatus() {
+        String token = read(autodlTokenKey());
+        boolean configured = StringUtils.hasText(token);
+        return new RuntimeResourceStatus(
+                configured,
+                configured ? CredentialHint.mask(token) : "",
+                "TOKEN");
     }
 
     private String read(String key) {

@@ -182,7 +182,8 @@ class _UploadFlowPageState extends State<UploadFlowPage> {
                         LinearProgressIndicator(
                           value: (c.sentBytes / c.totalBytes).clamp(0, 1),
                           semanticsLabel: l.datasetTotalBytes,
-                          semanticsValue: '${c.sentBytes}/${c.totalBytes}',
+                          semanticsValue:
+                              '${(c.sentBytes / c.totalBytes * 100).clamp(0, 100).round()}',
                         ),
                       Text('${c.sentBytes}/${c.totalBytes} B'),
                       if (c.paused) Text(l.datasetPaused),

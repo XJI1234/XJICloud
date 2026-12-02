@@ -29,6 +29,10 @@ public class TrainingJob {
     private String name;
 
     @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 32, columnDefinition = "varchar(32) default 'ALIYUN'")
+    private TrainingProvider provider = TrainingProvider.ALIYUN;
+
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private JobStatus status = JobStatus.PENDING;
 
@@ -128,6 +132,14 @@ public class TrainingJob {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public TrainingProvider getProvider() {
+        return provider;
+    }
+
+    public void setProvider(TrainingProvider provider) {
+        this.provider = provider;
     }
 
     public JobStatus getStatus() {

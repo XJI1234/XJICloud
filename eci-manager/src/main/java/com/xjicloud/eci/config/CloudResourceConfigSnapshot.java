@@ -7,6 +7,7 @@ public record CloudResourceConfigSnapshot(
         Network network,
         Oss oss,
         Advanced advanced,
+        Autodl autodl,
         Map<String, ResolvedValue> values) {
 
     /** 网络分类运行时值。 */
@@ -16,7 +17,9 @@ public record CloudResourceConfigSnapshot(
     /** OSS 分类运行时值。 */
     public record Oss(
             boolean enabled,
+            String publicEndpoint,
             String endpoint,
+            String autodlEndpoint,
             String region,
             String bucket,
             boolean pathStyleAccess,
@@ -30,6 +33,10 @@ public record CloudResourceConfigSnapshot(
             int createTimeoutSec,
             int failureLogTailLines,
             int failureLogGraceSec) {
+    }
+
+    /** AutoDL 连接配置及其来源。 */
+    public record Autodl(String baseUrl, String source) {
     }
 
     /** 单字段最终文本值及来源（database / environment / default）。 */

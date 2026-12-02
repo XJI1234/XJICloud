@@ -1,0 +1,33 @@
+# 两家云的训练默认配置（服务端维护；提交训练页面不暴露镜像/资源选择）。
+# 优先级：本文件即为服务端默认值；修改后需重启 backend。
+# AutoDL 镜像与资源范围须由维护者按私有云实际能力填写，默认留空：
+# 缺失时派发会给出可定位原因的失败反馈（任务保持排队），不会臆造型号或配额。
+training:
+  clouds:
+    aliyun:
+      # 镜像缓存 ID（ECI ImageSnapshotId，可空）；训练镜像本身仍由 XJICLOUD_ECI_MANAGER_TRAINING_IMAGE 提供
+      image-snapshot-id: ""
+      instance-type: ecs.gn7i-c16g1.4xlarge
+      cpu: 16
+      memory-gib: 60
+      gpu: 1
+      shm-size-gib: 8
+      max-runtime-seconds: 21600
+    autodl:
+      # 官方 image_uuid（私有镜像 UUID）
+      image-uuid: ""
+      # 官方 gpu_name_set：可调度 GPU 型号，例如 ["RTX 4090"]
+      gpu-name-set: []
+      # 官方 cuda_v，如 118
+      cuda-version: 0
+      gpu-count: 1
+      cpu-num-from: 0
+      cpu-num-to: 0
+      memory-size-from-gib: 0
+      memory-size-to-gib: 0
+      price-from-milli: 0
+      price-to-milli: 0
+      deployment-type: Container
+      reuse-container: true
+      # 应用侧运行上限（秒），到点后取消并清理部署
+      max-runtime-seconds: 21600

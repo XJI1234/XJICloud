@@ -1,9 +1,11 @@
 import { inject } from 'vue'
 import { CONTAINER_KEY } from '@/shared/di'
+import type { TrainingProvider } from '../../domain/entities/training-job.entity'
 import { buildDatasetArchive, buildPreparedDatasetArchive, projectPreparedDataset } from '../../domain/services/dataset-archive.service'
 import { inspectDatasetFolderUseCase, prepareDatasetUseCase } from '../../application/use-cases/prepare-dataset.usecase'
 import { applyFolderRules } from '../../domain/services/dataset-preprocessing.service'
 import { submitDatasetUseCase } from '../../application/use-cases/submit-dataset.usecase'
+import { startTrainingUseCase } from '../../application/use-cases/start-training.usecase'
 import {
   computeStatusCategory,
   isActiveJob,
@@ -26,7 +28,8 @@ export function useDatasetTraining() {
     submit: (input: Parameters<typeof submitDatasetUseCase>[1]) =>
       submitDatasetUseCase({ jobs: container.jobs, objectStorage: container.objectStorage }, input),
     list: (projectId: string) => container.jobs.listDatasets!(projectId),
-    startTraining: (datasetId: string) => container.jobs.startTraining!(datasetId),
+    startTraining: (datasetId: string, provider?: TrainingProvider) =>
+      startTrainingUseCase({ jobs: container.jobs }, { datasetId, provider }),
     deleteDataset: (datasetId: string) => container.jobs.deleteDataset!(datasetId),
     cancelJob: (jobId: string) => container.jobs.cancel(jobId),
     watchHub: container.jobWatch,

@@ -92,6 +92,11 @@ public class CloudAccessKey {
         this.label = label;
     }
 
+    /** 判断该凭据是否绑定 OSS，供 OSS 客户端解析当前凭据。 */
+    public boolean isBoundToOss() {
+        return resources.contains(CloudResource.OSS);
+    }
+
     Set<CloudResource> getResources() {
         return resources;
     }

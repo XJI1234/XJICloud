@@ -77,18 +77,27 @@ public class DatasetService {
         return datasets.findByProjectIdOrderByCreatedAtDesc(projectId).stream().map(this::row).toList();
     }
 
-    /** Starts or restarts one job while holding the dataset lock. */
+    /** Starts or restarts one job with the default provider while holding the dataset lock. */
     @Transactional
     public JobResponse start(UserAccount user, UUID id) {
+        return start(user, id, TrainingProvider.ALIYUN);
+    }
+
+    /** 开始或重试训练：每次调用只为数据集建立唯一的当前执行，并记录本次选择的云服务商。 */
+    @Transactional
+    public JobResponse start(UserAccount user, UUID id, TrainingProvider provider) {
         Dataset dataset = owned(user, id);
         if (!dataset.status.equals("READY")) throw new BusinessException("数据集尚未就绪");
         TrainingJob job = jobs.findByDatasetId(id).orElse(null);
-        if (job != null) return jobService.retryJob(job.getId());
+        if (job != null) {
+            requireCurrentExecutionFinished(job);
+            return jobService.retryJob(job.getId(), provider);
+        }
         job = new TrainingJob(); job.setId(UUID.randomUUID()); job.setDatasetId(id); job.setProjectId(dataset.projectId);
-        job.setUserId(user.getId()); job.setName(dataset.name); job.setStatus(JobStatus.QUEUED);
+        job.setUserId(user.getId()); job.setName(dataset.name); job.setProvider(provider); job.setStatus(JobStatus.QUEUED);
         job.setStage("queued"); job.setMessage("已入队，等待算力容器"); job.setDispatchAttempt(1);
         job.setClientRequestId(UUID.randomUUID().toString()); job.setDispatchEnqueuedAt(Instant.now());
-        job.setOutputOssKey(oss.buildOutputKey(dataset.projectId, id, job.getId()));
+        job.setOutputOssKey(oss.buildOutputKey(dataset.projectId, id, job.getId(), job.getClientRequestId()));
         jobs.save(job);
         UUID jobId = job.getId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -111,6 +120,14 @@ public class DatasetService {
         assets.deleteByDatasetId(id);
         if (job != null) jobs.delete(job);
         datasets.delete(dataset);
+    }
+
+    /** 当前执行仍在排队或运行时，再次开始训练必须被拒绝，而不是形成第二个并行执行。 */
+    private static void requireCurrentExecutionFinished(TrainingJob job) {
+        if (job.getStatus() != JobStatus.COMPLETED && job.getStatus() != JobStatus.FAILED
+                && job.getStatus() != JobStatus.CANCELLED) {
+            throw new BusinessException("该数据集已有进行中的训练，请先等待完成或取消后再开始", HttpStatus.CONFLICT);
+        }
     }
 
     /** Rejects deletion while training or cloud cleanup remains active. */

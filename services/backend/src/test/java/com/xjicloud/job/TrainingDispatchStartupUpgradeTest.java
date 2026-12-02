@@ -43,6 +43,9 @@ class TrainingDispatchStartupUpgradeTest {
             TrainingJobRepository jobs = context.getBean(TrainingJobRepository.class);
             TrainingJob migrated = jobs.findById(LEGACY_JOB_ID).orElseThrow();
             assertThat(migrated.getDispatchRequestSentAt()).isEqualTo(LEGACY_CLAIMED_AT);
+            assertThat(migrated.getProvider())
+                    .as("a legacy row reads as an Aliyun execution after the upgrade")
+                    .isEqualTo(TrainingProvider.ALIYUN);
 
             TrainingJobService jobService = context.getBean(TrainingJobService.class);
             var cancellation = jobService.cancelJob(LEGACY_JOB_ID);
@@ -103,6 +106,7 @@ class TrainingDispatchStartupUpgradeTest {
 
             assertThat(migrated.getDispatchRequestSentAt()).isEqualTo(LEGACY_CLAIMED_AT);
             assertThat(migrated.isEciCleanupConfirmed()).isFalse();
+            assertThat(migrated.getProvider()).isEqualTo(TrainingProvider.ALIYUN);
         }
     }
 

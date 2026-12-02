@@ -27,3 +27,22 @@ _Avoid_: 图片压缩, 训练预处理
 **GPS Metadata（GPS 元数据）**:
 图片中与位置相关的标准 EXIF 字段，是 Upload 数据的一部分；它不表示 Dataset 或 TrainingJob 的归属位置。
 _Avoid_: 坐标参数, 训练位置
+**Cloud Service（云服务）**:
+执行 Dataset 训练的外部算力服务；当前包括阿里云 ECI 和 AutoDL 私有云弹性部署。
+_Avoid_: 云厂商配置, 训练资源
+
+**Cloud Connection（云服务连接）**:
+某个 Cloud Service 当前用于调用其 API 的地址、当前访问凭据和连通状态。
+_Avoid_: 任务默认配置, TrainingJob 配置快照
+
+**Access Credential（访问凭据）**:
+归属于一个具体云服务入口的凭据条目；OSS 与 ECI 使用 AccessKey 对，AutoDL 使用 Token。
+_Avoid_: 通用 Key, 万能凭据, 云钥
+
+**OSS Configuration（OSS 配置）**:
+平台上传与训练云访问共用的对象存储目标，共享 Bucket、Region 和 OSS Access Credential，但不同访问方使用各自可达的 Endpoint。
+_Avoid_: ECI OSS, AutoDL OSS
+
+**Task Defaults（任务默认配置）**:
+服务端为下一次训练使用的镜像与资源参数，不代表某个已有 TrainingJob 的配置快照。
+_Avoid_: 当前实际配置, 历史任务配置

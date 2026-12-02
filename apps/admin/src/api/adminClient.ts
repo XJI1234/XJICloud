@@ -48,8 +48,60 @@ export interface DashboardResponse {
   failedJobs: number
 }
 
+export interface OssSyncStatus {
+  ok: boolean
+  configSynced: boolean
+  credentialSynced: boolean
+  message: string
+}
+
 export interface OssConfigResponse {
   config: Record<string, string>
+  sync?: OssSyncStatus | null
+}
+
+export interface OssAccessCredentialResponse {
+  id: string
+  name: string
+  accessKeyHint: string
+  current: boolean
+  updatedAt: string
+}
+
+export interface OssAccessCredentialListResponse {
+  currentId: string | null
+  items: OssAccessCredentialResponse[]
+}
+
+export interface OssAccessCredentialSelectResponse extends OssAccessCredentialResponse {
+  sync: OssSyncStatus
+}
+
+export interface OssAccessCredentialTestResponse {
+  ok: boolean
+  accessKeyHint: string
+  detail: string
+}
+
+export interface EciAccessCredentialResponse {
+  id: string
+  name: string
+  accessKeyHint: string
+  current: boolean
+  updatedAt: string
+}
+
+export interface EciAccessCredentialListResponse {
+  currentId: string | null
+  items: EciAccessCredentialResponse[]
+}
+
+export type EciAccessCredentialSelectResponse = EciAccessCredentialResponse
+
+export interface EciAccessCredentialTestResponse {
+  ok: boolean
+  accessKeyHint: string
+  detail: string
 }
 
 export interface WorkerResponse {
@@ -160,6 +212,98 @@ export function testOssConnection() {
   return adminRequest<void>('/api/v1/admin/oss/test', { method: 'POST' })
 }
 
+/** 读取 OSS 专属凭据列表。 */
+export function fetchOssAccessCredentials() {
+  return adminRequest<OssAccessCredentialListResponse>('/api/v1/admin/oss/access-keys')
+}
+
+/** 新增 OSS 凭据，不自动选用。 */
+export function createOssAccessCredential(payload: {
+  name: string
+  accessKeyId: string
+  accessKeySecret: string
+}) {
+  return adminRequest<OssAccessCredentialResponse>('/api/v1/admin/oss/access-keys', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅修改 OSS 凭据名称。 */
+export function renameOssAccessCredential(id: string, name: string) {
+  return adminRequest<OssAccessCredentialResponse>(`/api/v1/admin/oss/access-keys/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+/** 删除非当前 OSS 凭据。 */
+export function deleteOssAccessCredential(id: string) {
+  return adminRequest<void>(`/api/v1/admin/oss/access-keys/${id}`, { method: 'DELETE' })
+}
+
+/** 选用 OSS 凭据并返回 8081 同步结果。 */
+export function selectOssAccessCredential(id: string) {
+  return adminRequest<OssAccessCredentialSelectResponse>(
+    `/api/v1/admin/oss/access-keys/${id}/select`,
+    { method: 'POST' },
+  )
+}
+
+/** 使用已保存凭据测试 8080 公网 OSS 路径。 */
+export function testSavedOssAccessCredential(id: string) {
+  return adminRequest<OssAccessCredentialTestResponse>(
+    `/api/v1/admin/oss/access-keys/${id}/test`,
+    { method: 'POST' },
+  )
+}
+
+/** 读取 ECI 专属凭据列表。 */
+export function fetchEciAccessCredentials() {
+  return adminRequest<EciAccessCredentialListResponse>('/api/v1/admin/eci/access-keys')
+}
+
+/** 新增 ECI 凭据，不自动选用。 */
+export function createEciAccessCredential(payload: {
+  name: string
+  accessKeyId: string
+  accessKeySecret: string
+}) {
+  return adminRequest<EciAccessCredentialResponse>('/api/v1/admin/eci/access-keys', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅修改 ECI 凭据名称。 */
+export function renameEciAccessCredential(id: string, name: string) {
+  return adminRequest<EciAccessCredentialResponse>(`/api/v1/admin/eci/access-keys/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+/** 删除非当前 ECI 凭据。 */
+export function deleteEciAccessCredential(id: string) {
+  return adminRequest<void>(`/api/v1/admin/eci/access-keys/${id}`, { method: 'DELETE' })
+}
+
+/** 选用 ECI 凭据并热更新 8081。 */
+export function selectEciAccessCredential(id: string) {
+  return adminRequest<EciAccessCredentialSelectResponse>(
+    `/api/v1/admin/eci/access-keys/${id}/select`,
+    { method: 'POST' },
+  )
+}
+
+/** 使用已保存 ECI 凭据测通连接。 */
+export function testSavedEciAccessCredential(id: string) {
+  return adminRequest<EciAccessCredentialTestResponse>(
+    `/api/v1/admin/eci/access-keys/${id}/test`,
+    { method: 'POST' },
+  )
+}
+
 export function fetchWorkers() {
   return adminRequest<WorkerResponse[]>('/api/v1/admin/workers')
 }
@@ -257,4 +401,133 @@ export function resetCloudResourceConfigSection(section: CloudResourceConfigSect
   return adminRequest<CloudResourceConfigResponse>(`/api/v1/admin/cloud-resource-config/${section}`, {
     method: 'DELETE',
   })
+}
+
+export interface AutoDlConnectionResponse {
+  baseUrl: string
+}
+
+export interface AutoDlTokenResponse {
+  id: string
+  name: string
+  tokenHint: string
+  current: boolean
+  updatedAt: string
+}
+
+export interface AutoDlTokenListResponse {
+  currentId: string | null
+  items: AutoDlTokenResponse[]
+}
+
+export interface AutoDlTokenTestResponse {
+  ok: boolean
+  tokenHint: string
+  detail: string
+}
+
+export type AutoDlDefaultStatus = 'valid' | 'missing' | 'invalid'
+export type AutoDlDefaultSource = 'database' | 'environment' | 'configuration-file' | 'missing'
+
+export interface AutoDlTaskDefaultField {
+  key: string
+  label: string
+  value: unknown
+  displayValue: unknown | null
+  status: AutoDlDefaultStatus
+  source: AutoDlDefaultSource
+  reason: string
+}
+
+export interface AutoDlTaskDefaultsResponse {
+  fields: AutoDlTaskDefaultField[]
+}
+
+export interface AutoDlTaskDefaultProperty {
+  key: string
+  value: unknown
+  status: AutoDlDefaultStatus
+  source: AutoDlDefaultSource
+  reason: string
+}
+
+export interface AutoDlDiagnosticsResponse {
+  eciManagerReachable: boolean
+  autodl: {
+    baseUrl: string
+    source: string
+  }
+  currentToken: {
+    configured: boolean
+    tokenHint: string
+  }
+  taskDefaultsProperties: AutoDlTaskDefaultProperty[]
+  lastTokenTest: {
+    ok: boolean | null
+    detail: string
+    testedAt: string | null
+  }
+}
+
+/** 读取 8081 当前生效的 AutoDL Cloud Connection。 */
+export function fetchAutoDlConnection() {
+  return adminRequest<AutoDlConnectionResponse>('/api/v1/admin/autodl/connection')
+}
+
+/** 保存 AutoDL Cloud Connection 并立即热更新 8081。 */
+export function saveAutoDlConnection(baseUrl: string) {
+  return adminRequest<AutoDlConnectionResponse>('/api/v1/admin/autodl/connection', {
+    method: 'PUT',
+    body: JSON.stringify({ baseUrl }),
+  })
+}
+
+/** 读取 AutoDL 独立 Token 列表。 */
+export function fetchAutoDlTokens() {
+  return adminRequest<AutoDlTokenListResponse>('/api/v1/admin/autodl/tokens')
+}
+
+/** 新增 AutoDL Token，不自动选用。 */
+export function createAutoDlToken(payload: { name: string; token: string }) {
+  return adminRequest<AutoDlTokenResponse>('/api/v1/admin/autodl/tokens', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** 仅修改 AutoDL Token 名称。 */
+export function renameAutoDlToken(id: string, name: string) {
+  return adminRequest<AutoDlTokenResponse>(`/api/v1/admin/autodl/tokens/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+/** 选用 AutoDL Token 并热更新 8081。 */
+export function selectAutoDlToken(id: string) {
+  return adminRequest<AutoDlTokenResponse>(`/api/v1/admin/autodl/tokens/${id}/select`, {
+    method: 'POST',
+  })
+}
+
+/** 使用已保存 Token 测通 AutoDL。 */
+export function testSavedAutoDlToken(id: string) {
+  return adminRequest<AutoDlTokenTestResponse>(`/api/v1/admin/autodl/tokens/${id}/test`, {
+    method: 'POST',
+  })
+}
+
+/** 删除非当前 AutoDL Token。 */
+export function deleteAutoDlToken(id: string) {
+  return adminRequest<void>(`/api/v1/admin/autodl/tokens/${id}`, { method: 'DELETE' })
+}
+
+/** 读取只读 AutoDL Task Defaults。 */
+export function fetchAutoDlTaskDefaults() {
+  return adminRequest<AutoDlTaskDefaultsResponse>('/api/v1/admin/autodl/task-defaults')
+}
+
+/** 读取 AutoDL 连接、Token 和默认值组合诊断。 */
+export function fetchAutoDlDiagnostics() {
+  return adminRequest<AutoDlDiagnosticsResponse>('/api/v1/admin/autodl/diagnostics')
 }

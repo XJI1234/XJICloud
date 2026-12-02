@@ -1,5 +1,6 @@
 package com.xjicloud.eci.credential;
 
+import com.xjicloud.eci.config.AutodlProperties;
 import com.xjicloud.eci.config.EciProperties;
 import com.xjicloud.eci.config.OssProperties;
 import com.xjicloud.eci.credential.dto.PutRuntimeCredentialRequest;
@@ -46,9 +47,12 @@ class RuntimeCredentialServiceTest {
         ossProperties.setAccessKey("LTAIseedoss01");
         ossProperties.setSecretKey("oss-secret");
         probe = new RecordingRuntimeCredentialProbe();
+        AutodlProperties autodlProperties = new AutodlProperties();
+        AutodlCredentialTester autodlTester = new AutodlCredentialTester(
+                autodlProperties, new RecordingAutodlCredentialProbe());
         service = new RuntimeCredentialService(
                 repository, eciProperties, ossProperties, eciProvider, ossStorageService,
-                new RuntimeCredentialTester(eciProperties, ossProperties, probe));
+                new RuntimeCredentialTester(eciProperties, ossProperties, probe), autodlTester);
     }
 
     @Test

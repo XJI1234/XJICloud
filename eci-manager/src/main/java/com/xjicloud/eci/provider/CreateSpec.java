@@ -31,7 +31,11 @@ public record CreateSpec(
         /** 可选；提交任务的网络目标快照。非空时优先于当前 eci.vswitch-id。 */
         String vswitchId,
         /** 可选；提交任务的网络目标快照。非空时优先于当前 eci.security-group-id。 */
-        String securityGroupId
+        String securityGroupId,
+        /** 云服务：ECI（默认）或 AUTODL；旧数据为空按 ECI。 */
+        String provider,
+        /** {@code provider=AUTODL} 时的官方 container_template 参数；其他云为空。 */
+        AutodlDeploymentSpec autodl
 ) {
 
     /** 兼容旧调用方：不带网络目标时使用当前 EciProperties。 */
@@ -49,6 +53,28 @@ public record CreateSpec(
             String imageSnapshotId,
             String shmSize) {
         this(name, image, cpu, memory, env, instanceType, gpu, restartPolicy, command, args,
-                imageSnapshotId, shmSize, null, null, null, null);
+                imageSnapshotId, shmSize, null, null, null, null, null, null);
+    }
+
+    /** 兼容旧调用方：provider 缺省 ECI，不含 AutoDL 参数。 */
+    public CreateSpec(
+            String name,
+            String image,
+            double cpu,
+            double memory,
+            Map<String, String> env,
+            String instanceType,
+            Integer gpu,
+            String restartPolicy,
+            List<String> command,
+            List<String> args,
+            String imageSnapshotId,
+            String shmSize,
+            String regionId,
+            String vpcId,
+            String vswitchId,
+            String securityGroupId) {
+        this(name, image, cpu, memory, env, instanceType, gpu, restartPolicy, command, args,
+                imageSnapshotId, shmSize, regionId, vpcId, vswitchId, securityGroupId, null, null);
     }
 }

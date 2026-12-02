@@ -63,7 +63,8 @@ class LegacyDatasetEndpointsRemovalTest {
     void setUp() throws Exception {
         when(oss.buildDatasetPrefix(any(UUID.class), any(UUID.class))).thenReturn("projects/test/datasets/test/");
         when(oss.buildDatasetImageKey(any(UUID.class), any(UUID.class), anyString())).thenReturn("projects/test/datasets/test/images/0001.jpg");
-        when(oss.buildOutputKey(any(UUID.class), any(UUID.class), any(UUID.class))).thenReturn("projects/test/datasets/test/jobs/test/model.ply");
+        when(oss.buildOutputKey(any(UUID.class), any(UUID.class), any(UUID.class), anyString()))
+                .thenReturn("projects/test/datasets/test/jobs/test/model.ply");
         when(oss.presignPutUrl(anyString(), anyString())).thenReturn("https://oss.invalid/upload");
         UserAccount user = new UserAccount();
         user.setUsername("legacy-" + UUID.randomUUID());

@@ -16,13 +16,15 @@ public final class CloudResourceConfigDtos {
     public record CloudResourceConfigResponse(
             CloudResourceConfigSection network,
             CloudResourceConfigSection oss,
-            CloudResourceConfigSection advanced) {
+            CloudResourceConfigSection advanced,
+            CloudResourceConfigSection autodl) {
 
         public static CloudResourceConfigResponse from(CloudResourceConfigSnapshot snapshot) {
             return new CloudResourceConfigResponse(
                     section(CloudResourceConfigKey.Category.NETWORK, snapshot),
                     section(CloudResourceConfigKey.Category.OSS, snapshot),
-                    section(CloudResourceConfigKey.Category.ADVANCED, snapshot));
+                    section(CloudResourceConfigKey.Category.ADVANCED, snapshot),
+                    autodlSection(snapshot));
         }
 
         private static CloudResourceConfigSection section(
@@ -45,6 +47,23 @@ public final class CloudResourceConfigDtos {
                     definition.allowEmpty(),
                     definition.valueType().name(),
                     definition.validationRule());
+        }
+
+        /** AutoDL 连接分区使用独立存储键，不进入原三类定义目录。 */
+        private static CloudResourceConfigSection autodlSection(CloudResourceConfigSnapshot snapshot) {
+            CloudResourceConfigSnapshot.Autodl autodl = snapshot.autodl();
+            return new CloudResourceConfigSection(
+                    "autodl",
+                    "AutoDL",
+                    List.of(new CloudResourceConfigField(
+                            "ECI_AUTODL_BASE_URL",
+                            "API 地址",
+                            "",
+                            autodl.baseUrl(),
+                            autodl.source(),
+                            true,
+                            "URL",
+                            "须为带协议和主机名的 URL")));
         }
     }
 

@@ -10,6 +10,12 @@ public final class CloudOperationException extends RuntimeException {
         this.kind = kind;
     }
 
+    /** 已脱敏的可读原因（配置缺失、鉴权失败等），不拼接 SDK 原始请求。 */
+    public CloudOperationException(String safeMessage, CloudOperationKind kind) {
+        super(safeMessage);
+        this.kind = kind;
+    }
+
     public CloudOperationKind kind() {
         return kind;
     }
