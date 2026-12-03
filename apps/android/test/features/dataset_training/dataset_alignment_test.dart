@@ -13,8 +13,8 @@ import 'package:xjicloud_mobile/shared/infrastructure/api_client.dart';
 import 'package:xjicloud_mobile/shared/l10n/app_localizations.dart';
 
 import '../identity/session_policy_test.dart' show MemoryStore, session;
+import 'job_policy_test.dart' show Events;
 import 'submit_dataset_test.dart' show Journal, Storage, Sources, manifest;
-import 'training_job_cloud_status_panel_test.dart' show PanelEvents;
 
 const project = '11111111-1111-1111-1111-111111111111';
 const dataset = '22222222-2222-2222-2222-222222222222';
@@ -156,7 +156,7 @@ void main() {
       Sources(),
       Storage(),
       Journal(),
-      PanelEvents(),
+      Events(),
       sessions,
     )..synchronize();
     try {

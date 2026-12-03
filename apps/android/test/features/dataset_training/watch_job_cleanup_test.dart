@@ -2,376 +2,322 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xjicloud_mobile/features/dataset_training/application/watch_job.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/dataset_manifest.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/job_event_port.dart';
 import 'package:xjicloud_mobile/features/dataset_training/domain/training_job.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/training_job_repository.dart';
-import 'package:xjicloud_mobile/shared/domain/cancellation.dart';
 import 'package:xjicloud_mobile/shared/domain/domain_error.dart';
 import 'package:xjicloud_mobile/shared/domain/result.dart';
 
-TrainingJob full({
-  JobStatus status = JobStatus.completed,
+import 'job_policy_test.dart' show Events;
+import 'submit_dataset_test.dart' show Jobs;
+
+final serverTime = DateTime.utc(2026);
+const outputUrl = 'https://oss.test/output';
+
+/// Builds a REST snapshot with optional cloud work and full-only details.
+TrainingJob snapshot(
+  JobStatus status, {
+  DateTime? updatedAt,
   bool cancellationPending = false,
   bool cleanupPending = false,
-  DateTime? updatedAt,
-  int progress = 100,
-  String? downloadUrl = 'https://oss.test/output',
-  String? errorMessage = 'worker failed',
+  String? downloadUrl,
+  String? errorMessage,
 }) => TrainingJob(
   id: 'j',
   projectId: 'p',
   name: 'scan',
   status: status,
-  progress: progress,
-  downloadUrl: downloadUrl,
-  errorMessage: errorMessage,
+  progress: 40,
   cancellationPending: cancellationPending,
   cleanupPending: cleanupPending,
-  createdAt: DateTime.utc(2026),
-  updatedAt: updatedAt ?? DateTime.utc(2026),
+  createdAt: serverTime,
+  updatedAt: updatedAt ?? serverTime,
+  downloadUrl: downloadUrl,
+  errorMessage: errorMessage,
 );
 
-/// 将训练任务放入对应的数据集列表行。
-Dataset datasetForJob(TrainingJob job) => Dataset(
-  id: job.id,
-  projectId: job.projectId,
-  name: job.name,
-  status: DatasetStatus.ready,
-  imageCount: 2,
-  sizeBytes: 2,
-  createdAt: job.createdAt,
-  updatedAt: job.updatedAt,
-  job: job,
-);
+class CleanupJobs extends Jobs {
+  Result<TrainingJob> response = Success(snapshot(JobStatus.running));
+  Completer<Result<TrainingJob>>? pending;
 
-class CleanupJobs implements TrainingJobRepository {
-  CleanupJobs(this.job);
-  TrainingJob job;
-  int gets = 0;
-  bool delayed = false;
-  Result<TrainingJob>? failure;
-  final pending = <Completer<Result<TrainingJob>>>[];
+  /// Returns the current REST result or waits for a test-controlled response.
   @override
-  Future<Result<TrainingJob>> get(String id, int g) {
+  Future<Result<TrainingJob>> get(String id, int generation) async {
     gets++;
-    if (delayed) {
-      final completer = Completer<Result<TrainingJob>>();
-      pending.add(completer);
-      return completer.future;
-    }
-    return Future.value(failure ?? Success(job));
+    return pending?.future ?? Future.value(response);
   }
-
-  @override
-  Future<Result<DatasetTicket>> create(
-    String projectId,
-    String name,
-    DatasetManifest manifest,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<Dataset>> complete(
-    String projectId,
-    String jobId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<List<Dataset>>> list(String projectId, int generation) async =>
-      Success([datasetForJob(job)]);
-  @override
-  Future<Result<Dataset>> getDataset(
-    String projectId,
-    String datasetId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> startTraining(
-    String datasetId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> cancel(String jobId, int generation) async =>
-      const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<void>> delete(String jobId, int generation) async =>
-      const Failure(DomainError('unsupported'));
-}
-
-class CleanupEvents implements JobEventPort {
-  final streams = <StreamController<JobProgress>>[];
-  @override
-  Stream<JobProgress> subscribe(String id, int g, Cancellation c) {
-    final stream = StreamController<JobProgress>();
-    streams.add(stream);
-    c.listen(() => stream.close());
-    return stream.stream;
-  }
-
-  void emit(JobProgress event) => streams.last.add(event);
 }
 
 void main() {
-  testWidgets(
-    'terminal event GETs the full snapshot and polls a completed job until cleanup clears',
-    (tester) async {
-      final repo = CleanupJobs(
-            full(status: JobStatus.running, progress: 40, downloadUrl: null),
-          ),
-          events = CleanupEvents(),
-          registry = JobWatchers(repo, events);
-      final values = <TrainingJob>[];
-      final lease = registry.retain('j', 1, () => true, values.add);
-      await tester.pump();
-      expect(repo.gets, 1);
-      expect(values.single.status, JobStatus.running);
-      repo.job = full(
-        cleanupPending: true,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 1),
-      );
-      events.emit(
-        JobProgress(
-          jobId: 'j',
-          status: JobStatus.completed,
-          progress: 100,
-          cleanupPending: true,
-          updatedAt: DateTime.utc(2026, 1, 1, 0, 1),
-        ),
-      );
-      await tester.pump();
-      expect(repo.gets, 2);
-      expect(values.last.status, JobStatus.completed);
-      expect(values.last.cleanupPending, isTrue);
-      expect(values.last.downloadUrl, 'https://oss.test/output');
-      await tester.pump(const Duration(seconds: 15));
-      await tester.pump();
-      expect(repo.gets, 3);
-      expect(values.last.cleanupPending, isTrue);
-      repo.job = full(updatedAt: DateTime.utc(2026, 1, 1, 0, 2));
-      await tester.pump(const Duration(seconds: 15));
-      await tester.pump();
-      expect(repo.gets, 4);
-      expect(values.last.cleanupPending, isFalse);
-      await tester.pump(const Duration(seconds: 30));
-      expect(repo.gets, 4);
-      expect(events.streams.length, 1);
-      lease.release();
-      registry.dispose();
-    },
-  );
-  testWidgets(
-    'cancelled job closes SSE but keeps polling while cancellation is pending',
-    (tester) async {
-      final repo = CleanupJobs(
-            full(status: JobStatus.running, progress: 40, downloadUrl: null),
-          ),
-          events = CleanupEvents(),
-          registry = JobWatchers(repo, events);
-      final values = <TrainingJob>[];
-      final lease = registry.retain('j', 1, () => true, values.add);
-      await tester.pump();
-      expect(repo.gets, 1);
-      repo.job = full(
-        status: JobStatus.cancelled,
-        cancellationPending: true,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 1),
-      );
-      events.emit(
-        JobProgress(
-          jobId: 'j',
-          status: JobStatus.cancelled,
-          progress: 40,
-          cancellationPending: true,
-          updatedAt: DateTime.utc(2026, 1, 1, 0, 1),
-        ),
-      );
-      await tester.pump();
-      expect(repo.gets, 2);
-      expect(events.streams.length, 1);
-      expect(values.last.status, JobStatus.cancelled);
-      expect(values.last.cancellationPending, isTrue);
-      await tester.pump(const Duration(seconds: 15));
-      await tester.pump();
-      expect(repo.gets, 3);
-      expect(events.streams.length, 1);
-      expect(values.last.cancellationPending, isTrue);
-      repo.job = full(
-        status: JobStatus.cancelled,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 2),
-      );
-      await tester.pump(const Duration(seconds: 15));
-      await tester.pump();
-      expect(values.last.cancellationPending, isFalse);
-      await tester.pump(const Duration(seconds: 30));
-      expect(repo.gets, 4);
-      expect(events.streams.length, 1);
-      lease.release();
-      registry.dispose();
-    },
-  );
-  testWidgets('a terminal event alone cannot finish before the full snapshot', (
-    tester,
-  ) async {
-    final repo = CleanupJobs(
-          full(status: JobStatus.running, progress: 20, downloadUrl: null),
-        )..delayed = true,
-        events = CleanupEvents(),
-        registry = JobWatchers(repo, events);
-    final values = <TrainingJob>[];
-    final lease = registry.retain('j', 1, () => true, values.add);
-    await tester.pump();
-    repo.pending.single.complete(
-      Success(full(status: JobStatus.running, progress: 20, downloadUrl: null)),
-    );
-    await tester.pump();
-    events.emit(
-      JobProgress(
-        jobId: 'j',
-        status: JobStatus.completed,
-        progress: 100,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 1),
-      ),
-    );
-    await tester.pump();
-    expect(repo.gets, 2);
-    expect(values.last.status, JobStatus.completed);
-    expect(values.last.downloadUrl, isNull);
-    repo.pending.last.complete(
-      Success(full(updatedAt: DateTime.utc(2026, 1, 1, 0, 1))),
-    );
-    await tester.pump();
-    expect(values.last.downloadUrl, 'https://oss.test/output');
-    await tester.pump(const Duration(seconds: 30));
-    expect(repo.gets, 2);
-    lease.release();
-    registry.dispose();
-  });
-  testWidgets('a failed terminal GET keeps the snapshot and retries in 5s', (
-    tester,
-  ) async {
-    final repo = CleanupJobs(
-          full(status: JobStatus.running, progress: 30, downloadUrl: null),
-        ),
-        events = CleanupEvents(),
-        registry = JobWatchers(repo, events);
-    final values = <TrainingJob>[], errors = <DomainError>[];
-    final lease = registry.retain(
-      'j',
-      1,
-      () => true,
-      values.add,
-      onError: errors.add,
-    );
-    await tester.pump();
-    repo.failure = const Failure(DomainError('network'));
-    events.emit(
-      JobProgress(
-        jobId: 'j',
-        status: JobStatus.failed,
-        progress: 30,
-        cancellationPending: true,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 1),
-      ),
-    );
-    await tester.pump();
-    expect(repo.gets, 2);
-    expect(errors.single.code, 'network');
-    expect(values.last.status, JobStatus.failed);
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pump();
-    expect(repo.gets, 3);
-    repo
-      ..failure = null
-      ..job = full(
-        status: JobStatus.failed,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 3),
-      );
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pump();
-    expect(repo.gets, 4);
-    expect(values.last.cancellationPending, isFalse);
-    expect(values.last.errorMessage, 'worker failed');
-    await tester.pump(const Duration(seconds: 30));
-    expect(repo.gets, 4);
-    lease.release();
-    registry.dispose();
-  });
-  testWidgets(
-    'an explicit refresh restarts a finished watch when pending returns',
-    (tester) async {
-      final repo = CleanupJobs(full()), events = CleanupEvents();
+  for (final status in [
+    JobStatus.completed,
+    JobStatus.cancelled,
+    JobStatus.failed,
+  ]) {
+    testWidgets('$status waits for REST and polls until cloud work clears', (
+      tester,
+    ) async {
+      final repo = CleanupJobs(), events = Events();
       final registry = JobWatchers(repo, events);
       final values = <TrainingJob>[];
       final lease = registry.retain('j', 1, () => true, values.add);
       await tester.pump();
-      expect(repo.gets, 1);
+      expect(values.single.status, JobStatus.running);
+
+      final rest = repo.pending = Completer<Result<TrainingJob>>();
+      events.streams.single.add(
+        JobProgress(
+          jobId: 'j',
+          status: status,
+          progress: 100,
+          updatedAt: serverTime,
+        ),
+      );
+      await tester.pump();
+      expect(repo.gets, 2);
+      expect(values.last.status, status);
+      expect(values.last.downloadUrl, isNull);
+      if (status == JobStatus.cancelled) {
+        expect(events.streams.single.isClosed, isTrue);
+      }
+
+      final pending = snapshot(
+        status,
+        cancellationPending: status != JobStatus.completed,
+        cleanupPending: status != JobStatus.cancelled,
+        downloadUrl: status == JobStatus.completed ? outputUrl : null,
+      );
+      repo
+        ..pending = null
+        ..response = Success(pending);
+      rest.complete(repo.response);
+      await tester.pump();
+      expect(values.last, same(pending)); // Equal-time REST adds full details.
+      expect(events.streams.single.isClosed, isTrue);
+      await tester.pump(const Duration(seconds: 15));
+      expect(repo.gets, 3);
+      expect(values.last, same(pending));
+
+      repo.response = Success(
+        snapshot(status, downloadUrl: pending.downloadUrl),
+      );
+      await tester.pump(const Duration(seconds: 15));
+      expect(repo.gets, 4);
+      expect(values.last.cancellationPending, isFalse);
+      expect(values.last.cleanupPending, isFalse);
+      await tester.pump(const Duration(seconds: 30));
+      expect(repo.gets, 4);
+      expect(events.streams, hasLength(1));
+      lease.release();
+      registry.dispose();
+    });
+  }
+
+  testWidgets(
+    'terminal GET failure keeps SSE state and retries in five seconds',
+    (tester) async {
+      final repo = CleanupJobs(), events = Events();
+      final registry = JobWatchers(repo, events);
+      final values = <TrainingJob>[], errors = <DomainError>[];
+      final lease = registry.retain(
+        'j',
+        1,
+        () => true,
+        values.add,
+        onError: errors.add,
+      );
+      await tester.pump();
+      repo.response = const Failure(DomainError('network'));
+      events.emit(JobStatus.failed); // Legacy SSE has no server timestamp.
+      await tester.pump();
+      expect(repo.gets, 2);
+      expect(errors.single.code, 'network');
+      expect(values.last.status, JobStatus.failed);
+      expect(values.last.updatedAt, serverTime);
+      expect(values.last.errorMessage, isNull);
+
+      final failedEvent = values.last;
+      await tester.pump(const Duration(seconds: 5));
+      expect(repo.gets, 3);
+      expect(errors.map((error) => error.code), ['network', 'network']);
+      expect(values.last, same(failedEvent));
+
+      repo.response = Success(
+        snapshot(JobStatus.failed, errorMessage: 'worker failed'),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(repo.gets, 4);
+      expect(values.last.errorMessage, 'worker failed');
+      await tester.pump(const Duration(seconds: 30));
+      expect(repo.gets, 4);
+      lease.release();
+      registry.dispose();
+    },
+  );
+
+  for (final newerRunning in [false, true]) {
+    testWidgets(
+      'CANCELLED before initial GET ${newerRunning ? 'accepts newer RUNNING' : 'rejects older CANCELLED'}',
+      (tester) async {
+        final initial = Completer<Result<TrainingJob>>();
+        final correction = Completer<Result<TrainingJob>>();
+        final repo = CleanupJobs()..pending = initial;
+        final events = Events(), values = <TrainingJob>[];
+        final registry = JobWatchers(repo, events);
+        final lease = registry.retain('j', 1, () => true, values.add);
+        await tester.pump();
+        expect(repo.gets, 1);
+
+        repo.pending = correction;
+        events.streams.single.add(
+          JobProgress(
+            jobId: 'j',
+            status: JobStatus.cancelled,
+            progress: 40,
+            updatedAt: serverTime,
+            cancellationPending: true,
+          ),
+        );
+        await tester.pump();
+        expect(repo.gets, 2);
+        expect(events.streams.single.isClosed, isTrue);
+        initial.complete(Success(snapshot(JobStatus.completed)));
+        await tester.pump();
+        expect(
+          values.where((job) => job.status == JobStatus.completed),
+          isEmpty,
+        );
+
+        repo.pending = null;
+        final response = snapshot(
+          newerRunning ? JobStatus.running : JobStatus.cancelled,
+          updatedAt: serverTime.add(Duration(seconds: newerRunning ? 1 : -1)),
+        );
+        correction.complete(Success(response));
+        await tester.pump();
+        if (newerRunning) {
+          expect(values.last, same(response));
+          expect(events.streams, hasLength(2));
+          expect(events.streams.last.isClosed, isFalse);
+        } else {
+          expect(values, isNot(contains(response)));
+          expect(events.streams, hasLength(1));
+          final pending = snapshot(
+            JobStatus.cancelled,
+            cancellationPending: true,
+          );
+          repo.response = Success(pending);
+          await tester.pump(const Duration(seconds: 5));
+          expect(repo.gets, 3);
+          expect(values.last, same(pending));
+        }
+        lease.release();
+        registry.dispose();
+      },
+    );
+  }
+
+  testWidgets('GET from before background cannot overwrite resumed state', (
+    tester,
+  ) async {
+    final old = Completer<Result<TrainingJob>>();
+    final repo = CleanupJobs()..pending = old;
+    final registry = JobWatchers(repo, Events());
+    final values = <TrainingJob>[];
+    final lease = registry.retain('j', 1, () => true, values.add);
+    await tester.pump();
+    expect(repo.gets, 1);
+    registry.foreground(false);
+    final resumed = snapshot(JobStatus.running);
+    repo
+      ..pending = null
+      ..response = Success(resumed);
+    registry.foreground(true);
+    await tester.pump();
+    expect(repo.gets, 2);
+    expect(values.single, same(resumed));
+    old.complete(
+      Success(
+        snapshot(
+          JobStatus.completed,
+          updatedAt: serverTime.add(const Duration(seconds: 1)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(values.single, same(resumed));
+    lease.release();
+    registry.dispose();
+  });
+
+  testWidgets(
+    'refresh restarts a finished watch when cancellation becomes pending',
+    (tester) async {
+      final repo = CleanupJobs()
+        ..response = Success(snapshot(JobStatus.completed));
+      final registry = JobWatchers(repo, Events());
+      final values = <TrainingJob>[];
+      final lease = registry.retain('j', 1, () => true, values.add);
+      await tester.pump();
       await tester.pump(const Duration(seconds: 30));
       expect(repo.gets, 1);
-      repo.job = full(
-        cancellationPending: true,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 2),
+
+      repo.response = Success(
+        snapshot(JobStatus.completed, cancellationPending: true),
       );
       registry.refresh('j', 1);
       await tester.pump();
       expect(repo.gets, 2);
       expect(values.last.cancellationPending, isTrue);
-      repo.job = full(updatedAt: DateTime.utc(2026, 1, 1, 0, 3));
       await tester.pump(const Duration(seconds: 15));
-      await tester.pump();
-      expect(repo.gets, 3);
-      expect(values.last.cancellationPending, isFalse);
-      await tester.pump(const Duration(seconds: 30));
       expect(repo.gets, 3);
       lease.release();
       registry.dispose();
     },
   );
-  testWidgets('older events and snapshots cannot confirm cleanup', (
-    tester,
-  ) async {
-    final repo = CleanupJobs(
-          full(
-            status: JobStatus.running,
-            updatedAt: DateTime.utc(2026, 1, 1, 0, 10),
-          ),
+
+  testWidgets(
+    'stale SSE and REST cannot replace newer state or confirm cleanup',
+    (tester) async {
+      final repo = CleanupJobs(), events = Events();
+      final registry = JobWatchers(repo, events);
+      final values = <TrainingJob>[];
+      final lease = registry.retain('j', 1, () => true, values.add);
+      await tester.pump();
+      final older = serverTime.subtract(const Duration(seconds: 1));
+      events.streams.single.add(
+        JobProgress(
+          jobId: 'j',
+          status: JobStatus.completed,
+          progress: 100,
+          updatedAt: older,
         ),
-        events = CleanupEvents(),
-        registry = JobWatchers(repo, events);
-    final values = <TrainingJob>[];
-    final lease = registry.retain('j', 1, () => true, values.add);
-    await tester.pump();
-    expect(values.length, 1);
-    events.emit(
-      JobProgress(
-        jobId: 'j',
-        status: JobStatus.running,
-        progress: 3,
-        updatedAt: DateTime.utc(2026, 1, 1, 0, 5),
-      ),
-    );
-    await tester.pump();
-    expect(values.length, 1);
-    repo.job = full(
-      cleanupPending: true,
-      updatedAt: DateTime.utc(2026, 1, 1, 0, 11),
-    );
-    await tester.pump(const Duration(seconds: 15));
-    await tester.pump();
-    expect(repo.gets, 2);
-    expect(values.last.cleanupPending, isTrue);
-    repo.job = full(updatedAt: DateTime.utc(2026, 1, 1, 0, 9));
-    await tester.pump(const Duration(seconds: 15));
-    await tester.pump();
-    expect(repo.gets, 3);
-    expect(values.last.cleanupPending, isTrue);
-    repo.job = full(updatedAt: DateTime.utc(2026, 1, 1, 0, 20));
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pump();
-    expect(repo.gets, 4);
-    expect(values.last.cleanupPending, isFalse);
-    await tester.pump(const Duration(seconds: 30));
-    expect(repo.gets, 4);
-    lease.release();
-    registry.dispose();
-  });
+      );
+      await tester.pump();
+      expect(values.single.status, JobStatus.running);
+      expect(repo.gets, 1);
+
+      final pending = snapshot(JobStatus.completed, cleanupPending: true);
+      repo.response = Success(pending);
+      await tester.pump(const Duration(seconds: 15));
+      expect(repo.gets, 2);
+      expect(values.last, same(pending));
+      repo.response = Success(snapshot(JobStatus.completed, updatedAt: older));
+      await tester.pump(const Duration(seconds: 15));
+      expect(repo.gets, 3);
+      expect(values.last, same(pending));
+
+      repo.response = Success(
+        snapshot(
+          JobStatus.completed,
+          updatedAt: serverTime.add(const Duration(seconds: 1)),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(repo.gets, 4);
+      expect(values.last.cleanupPending, isFalse);
+      await tester.pump(const Duration(seconds: 30));
+      expect(repo.gets, 4);
+      lease.release();
+      registry.dispose();
+    },
+  );
 }

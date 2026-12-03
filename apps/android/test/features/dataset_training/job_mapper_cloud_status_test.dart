@@ -4,6 +4,7 @@ import 'package:xjicloud_mobile/features/dataset_training/infrastructure/job_map
 
 import 'sse_parser_test.dart' show id;
 
+/// Builds a complete REST response that each case can modify.
 Map<String, dynamic> response() => {
   'id': id,
   'projectId': id,
@@ -56,74 +57,47 @@ void main() {
     expect(job.cloudStatus, 'SOMETHING_NEW');
     expect(job.computeStatusReason, '');
   });
-  test('missing cloud fields fall back to null and false', () {
-    final data = response();
-    for (final key in cloudKeys) {
-      data.remove(key);
-    }
-    final job = JobMapper.job(data);
-    expect(job.computeStatus, isNull);
-    expect(job.cloudStatus, isNull);
-    expect(job.computeStatusReason, isNull);
-    expect(job.cancellationPending, isFalse);
-    expect(job.cleanupPending, isFalse);
-    expect(job.status, JobStatus.running);
-  });
-  test('explicit null cloud fields fall back to null and false', () {
-    final data = response();
-    for (final key in cloudKeys) {
-      data[key] = null;
-    }
-    final job = JobMapper.job(data);
-    expect(job.computeStatus, isNull);
-    expect(job.cloudStatus, isNull);
-    expect(job.computeStatusReason, isNull);
-    expect(job.cancellationPending, isFalse);
-    expect(job.cleanupPending, isFalse);
-  });
-  test('wrong cloud field types are rejected instead of inferred', () {
-    final wrong = <String, Object?>{
-      'computeStatus': 1,
-      'cloudStatus': <String, dynamic>{},
-      'computeStatusReason': <Object?>[],
-      'cancellationPending': 'true',
-      'cleanupPending': 1,
-    };
-    for (final entry in wrong.entries) {
+  test('missing and null cloud fields default to null and false', () {
+    for (final explicitNull in [false, true]) {
+      final data = response();
+      for (final key in cloudKeys) {
+        if (explicitNull) {
+          data[key] = null;
+        } else {
+          data.remove(key);
+        }
+      }
+      final job = JobMapper.job(data);
+      expect(job.status, JobStatus.running);
       expect(
-        () => JobMapper.job(response()..[entry.key] = entry.value),
+        (job.computeStatus, job.cloudStatus, job.computeStatusReason),
+        (null, null, null),
+      );
+      expect((job.cancellationPending, job.cleanupPending), (false, false));
+    }
+  });
+  test('rejects malformed cloud fields and invalid required fields', () {
+    for (final (key, value) in <(String, Object)>[
+      ('computeStatus', 1),
+      ('cloudStatus', <String, dynamic>{}),
+      ('computeStatusReason', <Object?>[]),
+      ('cancellationPending', 'true'),
+      ('cancellationPending', 0),
+      ('cleanupPending', 1),
+      ('cleanupPending', 0),
+      ('progress', 101),
+      ('createdAt', 'yesterday'),
+      ('updatedAt', 'yesterday'),
+      ('updatedAt', 5),
+    ]) {
+      expect(
+        () => JobMapper.job(response()..[key] = value),
         throwsFormatException,
-        reason: entry.key,
+        reason: '$key: $value',
       );
     }
     expect(
-      () => JobMapper.job(response()..['cleanupPending'] = 0),
-      throwsFormatException,
-    );
-    expect(
-      () => JobMapper.job(response()..['cancellationPending'] = 0),
-      throwsFormatException,
-    );
-  });
-  test('existing required validation is unchanged', () {
-    expect(
       () => JobMapper.job(response()..remove('status')),
-      throwsFormatException,
-    );
-    expect(
-      () => JobMapper.job(response()..['progress'] = 101),
-      throwsFormatException,
-    );
-    expect(
-      () => JobMapper.job(response()..['createdAt'] = 'yesterday'),
-      throwsFormatException,
-    );
-    expect(
-      () => JobMapper.job(response()..['updatedAt'] = 'yesterday'),
-      throwsFormatException,
-    );
-    expect(
-      () => JobMapper.job(response()..['updatedAt'] = 5),
       throwsFormatException,
     );
   });

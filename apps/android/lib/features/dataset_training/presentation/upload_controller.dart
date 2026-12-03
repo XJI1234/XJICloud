@@ -434,10 +434,11 @@ final class UploadController extends ChangeNotifier {
     for (final job in jobsFor(project)) {
       final hadLease = _leases.containsKey(job.id), before = previous[job.id];
       _watchJob(job, g);
-      if (hadLease &&
-          before != null &&
-          !shouldWatchJob(before) &&
-          shouldWatchJob(job)) {
+      if (!hadLease || before == null || !shouldWatchJob(job)) continue;
+      if (job.status == JobStatus.cancelled &&
+          (before.status != job.status || !shouldWatchJob(before))) {
+        watchers.reconcileCancellation(job, g);
+      } else if (!shouldWatchJob(before)) {
         watchers.refresh(job.id, g);
       }
     }
@@ -456,6 +457,7 @@ final class UploadController extends ChangeNotifier {
         g,
         () => _current(g),
         _updateJob,
+        initialSnapshot: job,
         onError: (error) {
           if (_current(g)) {
             _listErrors[job.projectId] = error;
@@ -472,7 +474,12 @@ final class UploadController extends ChangeNotifier {
       _watchJob(job, g);
       return;
     }
-    if (shouldWatchJob(job)) watchers.refresh(job.id, g);
+    if (!shouldWatchJob(job)) return;
+    if (job.status == JobStatus.cancelled) {
+      watchers.reconcileCancellation(job, g);
+    } else {
+      watchers.refresh(job.id, g);
+    }
   }
 
   void _updateJob(TrainingJob job) {
@@ -701,10 +708,24 @@ final class UploadController extends ChangeNotifier {
     _mutating.add(dataset.id);
     _notify();
     try {
+      final current = datasetsFor(dataset.projectId)
+          .where((row) => row.id == dataset.id)
+          .firstOrNull;
+      if (current == null || current.job != null) {
+        error = const DomainError('job_state');
+        return;
+      }
       if (checkpoint?.jobId == dataset.id) {
         pause();
         await _operation;
         if (!_current(g)) return;
+        final latest = datasetsFor(dataset.projectId)
+            .where((row) => row.id == dataset.id)
+            .firstOrNull;
+        if (latest == null || latest.job != null) {
+          error = const DomainError('job_state');
+          return;
+        }
       }
       error = null;
       final result = await repository.delete(dataset.id, g);
@@ -758,7 +779,14 @@ final class UploadController extends ChangeNotifier {
         await _operation;
         if (!_current(g)) return;
       }
-      final result = await MutateJob(repository).cancel(job, g);
+      final current = jobsFor(job.projectId)
+          .where((value) => value.id == job.id)
+          .firstOrNull;
+      if (current == null) {
+        error = const DomainError('job_state');
+        return;
+      }
+      final result = await MutateJob(repository).cancel(current, g);
       if (!_current(g)) return;
       if (result case Success<TrainingJob>(:final value)) {
         _updateJob(value);
@@ -786,11 +814,15 @@ final class UploadController extends ChangeNotifier {
       if (!_current(g)) return;
       final rows = datasetsFor(job.projectId)
           .where((row) => row.job?.id == job.id);
-      if (rows.isEmpty) {
+      final current = jobsFor(job.projectId)
+          .where((value) => value.id == job.id)
+          .firstOrNull;
+      if (rows.isEmpty || current == null) {
         error = const DomainError('job_state');
         return;
       }
-      final result = await repository.delete(rows.first.id, g);
+      final result = await MutateJob(repository)
+          .delete(rows.first.id, current, g);
       if (!_current(g)) return;
       if (result is Success<void>) {
         _projectEpoch.update(job.projectId, (v) => v + 1, ifAbsent: () => 1);

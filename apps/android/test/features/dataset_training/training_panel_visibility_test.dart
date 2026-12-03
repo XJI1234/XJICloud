@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xjicloud_mobile/app/app.dart';
@@ -35,19 +37,30 @@ class _CountedEvents extends Events {
 
 /// 单任务仓储：返回同一个可切换的完整对象，用于终态 pending 的可见性与唤醒回归。
 class _CloudJobs extends Jobs {
-  _CloudJobs(this.value);
+  _CloudJobs(this.value, {this.datasetId});
+  final String? datasetId;
+  final deletedIds = <String>[];
+  Future<Result<TrainingJob>>? detail;
   TrainingJob value;
   int lists = 0;
   @override
   Future<Result<TrainingJob>> get(String id, int generation) async {
     gets++;
-    return Success(value);
+    final pending = detail;
+    return pending == null ? Success(value) : await pending;
   }
 
   @override
   Future<Result<List<Dataset>>> list(String project, int generation) async {
     lists++;
-    return Success([datasetForJob(value)]);
+    return Success([datasetForJob(value, datasetId: datasetId)]);
+  }
+
+  /// Records the dataset ID passed to the delete endpoint.
+  @override
+  Future<Result<void>> delete(String id, int generation) async {
+    deletedIds.add(id);
+    return const Success(null);
   }
 }
 
@@ -66,6 +79,7 @@ TrainingJob cloudJob(
   JobStatus status, {
   bool cancellationPending = false,
   bool cleanupPending = false,
+  DateTime? updatedAt,
 }) => TrainingJob(
   id: 'j',
   projectId: 'p',
@@ -75,7 +89,7 @@ TrainingJob cloudJob(
   cancellationPending: cancellationPending,
   cleanupPending: cleanupPending,
   createdAt: DateTime.utc(2026),
-  updatedAt: DateTime.utc(2026),
+  updatedAt: updatedAt ?? DateTime.utc(2026),
 );
 
 void main() {
@@ -391,8 +405,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(repo.gets, 1);
           expect(repo.lists, 1);
-          expect(events.connections.length, 1);
-          expect(events.active, 0);
+          expect(events.connections, isEmpty);
           expect(find.text(pending.value.$2), findsOneWidget);
           // 终态 pending：健康/降级分支之外按 15 秒继续 GET。
           await tester.pump(const Duration(seconds: 15));
@@ -405,14 +418,14 @@ void main() {
           await tester.pump(const Duration(seconds: 30));
           expect(repo.gets, hidden);
           expect(repo.lists, hiddenLists);
-          expect(events.connections.length, 1);
+          expect(events.connections, isEmpty);
           // 返回：立即 GET 并保留 pending，15 秒继续。
           await tester.tap(find.byKey(const Key('nav-projects')));
           await tester.pumpAndSettle();
           expect(repo.gets, hidden + 1);
           final job = c.jobsFor('p').single;
           expect(job.cancellationPending || job.cleanupPending, isTrue);
-          expect(events.connections.length, 2);
+          expect(events.connections, isEmpty);
           expect(events.active, 0);
           await tester.pump(const Duration(seconds: 15));
           await tester.pump();
@@ -490,14 +503,14 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(repo.gets, 1);
-        expect(events.connections.length, 1);
+        expect(events.connections, isEmpty);
         // 隐藏工程面板（切到账号页），主页摘要仍可见 → 共享观察继续。
         await tester.tap(find.byKey(const Key('nav-account')));
         await tester.pumpAndSettle();
         await tester.pump(const Duration(seconds: 15));
         await tester.pump();
         expect(repo.gets, 2);
-        expect(events.connections.length, 1);
+        expect(events.connections, isEmpty);
         // 回到工程页并隐藏摘要：工程面板单独保持观察。
         await tester.tap(find.byKey(const Key('nav-projects')));
         await tester.pumpAndSettle();
@@ -518,14 +531,14 @@ void main() {
         await tester.pump(const Duration(seconds: 15));
         await tester.pump();
         expect(repo.gets, background + 2);
-        expect(events.connections.length, 1);
+        expect(events.connections, isEmpty);
         // 隐藏最后一个消费者：无 Timer/SSE。
         await tester.tap(find.byKey(const Key('nav-account')));
         await tester.pumpAndSettle();
         final released = repo.gets;
         await tester.pump(const Duration(seconds: 30));
         expect(repo.gets, released);
-        expect(events.connections.length, 1);
+        expect(events.connections, isEmpty);
         expect(events.active, 0);
         expect(tester.takeException(), isNull);
       } finally {
@@ -584,6 +597,199 @@ void main() {
       } finally {
         await tester.pumpWidget(const SizedBox());
         c.dispose();
+        sessions.dispose();
+      }
+    },
+  );
+
+  for (final fromCancel in [false, true]) {
+    testWidgets(
+      'older detail cannot replace pending cancellation from ${fromCancel ? 'cancel' : 'list'}',
+      (tester) async {
+        final sessions = SessionCoordinator(MemoryStore());
+        await sessions.activate(session());
+        final running = cloudJob(JobStatus.running);
+        final cancelled = cloudJob(
+          JobStatus.cancelled,
+          cancellationPending: true,
+          updatedAt: DateTime.utc(2026, 1, 2),
+        );
+        final repo = _CancelCloudJobs(running, cancelled);
+        final events = _CountedEvents();
+        final controller = UploadController(
+          repo,
+          Sources(),
+          Storage(),
+          Journal(),
+          events,
+          sessions,
+        )..synchronize();
+        final release = controller.retainProject('p');
+        try {
+          await tester.pump();
+          expect(events.active, 1);
+          final inFlight = Completer<Result<TrainingJob>>();
+          repo.detail = inFlight.future;
+          await tester.pump(const Duration(seconds: 15));
+          expect(repo.gets, 2);
+
+          final correction = Completer<Result<TrainingJob>>();
+          repo.detail = correction.future;
+          if (fromCancel) {
+            await controller.cancelJob(running);
+          } else {
+            repo.value = cancelled;
+            await controller.refresh('p');
+          }
+          expect(repo.gets, 3);
+          expect(events.active, 0);
+          inFlight.complete(Success(running));
+          correction.complete(Success(running));
+          await tester.pump();
+          expect(controller.jobsFor('p').single, same(cancelled));
+          expect(events.active, 0);
+          repo.detail = null;
+          await tester.pump(const Duration(seconds: 5));
+          expect(repo.gets, 4);
+          expect(controller.jobsFor('p').single, same(cancelled));
+        } finally {
+          release();
+          controller.dispose();
+          sessions.dispose();
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'first-load pending cancellation seeds watcher and rejects older detail',
+    (tester) async {
+      final sessions = SessionCoordinator(MemoryStore());
+      await sessions.activate(session());
+      final pending = cloudJob(
+        JobStatus.cancelled,
+        cancellationPending: true,
+        updatedAt: DateTime.utc(2026, 1, 2),
+      );
+      final repo = _CloudJobs(pending);
+      final heldDetail = Completer<Result<TrainingJob>>();
+      repo.detail = heldDetail.future;
+      final events = _CountedEvents();
+      final controller = UploadController(
+        repo,
+        Sources(),
+        Storage(),
+        Journal(),
+        events,
+        sessions,
+      )..synchronize();
+      final release = controller.retainProject('p');
+      try {
+        await tester.pump();
+        await tester.pump();
+        expect(controller.jobsFor('p').single, same(pending));
+        expect(repo.gets, 1);
+        expect(
+          events.connections,
+          isEmpty,
+        ); // Seeded terminal jobs never open SSE.
+
+        heldDetail.complete(
+          Success(
+            cloudJob(JobStatus.cancelled, updatedAt: DateTime.utc(2026, 1, 1)),
+          ),
+        );
+        await tester.pump();
+        expect(controller.jobsFor('p').single, same(pending));
+
+        repo.detail = null;
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        expect(repo.gets, 2);
+        expect(controller.jobsFor('p').single, same(pending));
+        expect(events.connections, isEmpty);
+      } finally {
+        release();
+        controller.dispose();
+        sessions.dispose();
+      }
+    },
+  );
+
+  testWidgets('job delete rechecks pending state and uses the dataset ID', (
+    tester,
+  ) async {
+    final sessions = SessionCoordinator(MemoryStore());
+    await sessions.activate(session());
+    final repo = _CloudJobs(
+      cloudJob(JobStatus.completed),
+      datasetId: 'dataset-1',
+    );
+    final controller = UploadController(
+      repo,
+      Sources(),
+      Storage(),
+      Journal(),
+      Events(),
+      sessions,
+    )..synchronize();
+    try {
+      await controller.refresh('p');
+      final stale = controller.datasetsFor('p').single;
+      expect(stale.id, isNot(stale.job!.id));
+      repo.value = cloudJob(JobStatus.cancelled, cancellationPending: true);
+      await controller.refresh('p');
+      await controller.deleteJob(stale.job!);
+      expect(repo.deletedIds, isEmpty);
+      expect(controller.error?.code, 'job_state');
+      expect(controller.datasetsFor('p').single.id, stale.id);
+
+      repo.value = cloudJob(JobStatus.cancelled);
+      await controller.refresh('p');
+      await controller.deleteJob(controller.jobsFor('p').single);
+      expect(repo.deletedIds, [stale.id]);
+      expect(controller.datasetsFor('p'), isEmpty);
+    } finally {
+      controller.dispose();
+      sessions.dispose();
+    }
+  });
+
+  testWidgets(
+    'stale jobless dataset confirmation cannot delete a pending job',
+    (tester) async {
+      final sessions = SessionCoordinator(MemoryStore());
+      await sessions.activate(session());
+      final repo = _CloudJobs(
+        cloudJob(JobStatus.cancelled, cancellationPending: true),
+        datasetId: 'dataset-1',
+      );
+      final controller = UploadController(
+        repo,
+        Sources(),
+        Storage(),
+        Journal(),
+        Events(),
+        sessions,
+      )..synchronize();
+      try {
+        await controller.refresh('p');
+        final current = controller.datasetsFor('p').single;
+        final stale = Dataset(
+          id: current.id,
+          projectId: current.projectId,
+          name: current.name,
+          status: current.status,
+          imageCount: current.imageCount,
+          sizeBytes: current.sizeBytes,
+          createdAt: current.createdAt,
+          updatedAt: current.updatedAt,
+        );
+        await controller.deleteDataset(stale);
+        expect(repo.deletedIds, isEmpty);
+        expect(controller.datasetsFor('p').single.id, current.id);
+      } finally {
+        controller.dispose();
         sessions.dispose();
       }
     },

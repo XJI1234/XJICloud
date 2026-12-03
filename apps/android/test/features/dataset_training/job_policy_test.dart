@@ -158,17 +158,6 @@ void main() {
       isFalse,
     );
   });
-  test('terminal snapshots include CANCELLED but not active states', () {
-    for (final status in JobStatus.values) {
-      expect(
-        needsTerminalSnapshot(status),
-        isTerminalJob(status),
-        reason: '$status',
-      );
-    }
-    expect(needsTerminalSnapshot(JobStatus.cancelled), isTrue);
-    expect(needsTerminalSnapshot(JobStatus.running), isFalse);
-  });
   test('compute status aliases and fallbacks match web2', () {
     const waiting = [
       'PENDING',
@@ -211,21 +200,6 @@ void main() {
     expect(computeStatusCategory('', ''), isNull);
     // COMPLETED 不是 web2 的云状态别名。
     expect(computeStatusCategory('COMPLETED', null), isNull);
-  });
-  test('stale snapshot comparison needs both server times', () {
-    final now = DateTime.utc(2026, 11, 11, 0, 10);
-    expect(
-      isOlderSnapshot(now.subtract(const Duration(seconds: 1)), now),
-      isTrue,
-    );
-    expect(isOlderSnapshot(now, now), isFalse);
-    expect(isOlderSnapshot(now.add(const Duration(seconds: 1)), now), isFalse);
-    expect(isOlderSnapshot(null, now), isFalse);
-    expect(isOlderSnapshot(now, null), isFalse);
-    expect(isNewerSnapshot(now.add(const Duration(seconds: 1)), now), isTrue);
-    expect(isNewerSnapshot(now, now), isFalse);
-    expect(isNewerSnapshot(now, null), isFalse);
-    expect(isNewerSnapshot(null, now), isFalse);
   });
   testWidgets(
     'shared watcher GETs immediately and every 15 seconds on healthy SSE',
@@ -296,11 +270,15 @@ void main() {
       await tester.pump();
       events.emit(JobStatus.cancelled);
       await tester.pump();
-      expect(events.streams.length, 1);
+      expect(events.streams.single.isClosed, isTrue);
+      expect(
+        values.last.status,
+        JobStatus.cancelled,
+      ); // Equal-time REST disagrees.
       repo
         ..status = JobStatus.running
         ..updated = DateTime.utc(2026, 1, 1, 0, 1);
-      await tester.pump(const Duration(seconds: 15));
+      await tester.pump(const Duration(seconds: 5));
       await tester.pump();
       expect(values.last.status, JobStatus.running);
       expect(events.streams.length, 2);

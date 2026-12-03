@@ -1,153 +1,78 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xjicloud_mobile/features/dataset_training/application/mutate_job.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/dataset_manifest.dart';
 import 'package:xjicloud_mobile/features/dataset_training/domain/training_job.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/training_job_repository.dart';
-import 'package:xjicloud_mobile/shared/domain/domain_error.dart';
 import 'package:xjicloud_mobile/shared/domain/result.dart';
 
-TrainingJob job(
-  JobStatus status, {
-  bool cancellationPending = false,
-  bool cleanupPending = false,
-}) => TrainingJob(
-  id: 'j',
-  projectId: 'p',
-  name: 'scan',
-  status: status,
-  progress: 100,
-  cancellationPending: cancellationPending,
-  cleanupPending: cleanupPending,
-  createdAt: DateTime.utc(2026),
-  updatedAt: DateTime.utc(2026),
-);
+import 'job_policy_test.dart' show policyJob;
+import 'submit_dataset_test.dart' show Jobs;
 
-class MutateJobs implements TrainingJobRepository {
-  int cancels = 0, deletes = 0;
-  @override
-  Future<Result<Dataset>> getDataset(
-    String projectId,
-    String datasetId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> startTraining(
-    String datasetId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> cancel(String id, int generation) async {
-    cancels++;
-    return Success(job(JobStatus.cancelled, cancellationPending: true));
-  }
+class MutateJobs extends Jobs {
+  final deletedIds = <String>[];
 
+  /// Counts delete requests at the use-case boundary.
   @override
   Future<Result<void>> delete(String id, int generation) async {
-    deletes++;
+    deletedIds.add(id);
     return const Success(null);
   }
-
-  @override
-  Future<Result<DatasetTicket>> create(
-    String projectId,
-    String name,
-    DatasetManifest manifest,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<Dataset>> complete(
-    String projectId,
-    String jobId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<List<Dataset>>> list(String projectId, int generation) async =>
-      const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> get(String id, int generation) async =>
-      const Failure(DomainError('unsupported'));
 }
 
 void main() {
+  const datasetId = 'dataset-1';
+  const terminal = [JobStatus.completed, JobStatus.failed, JobStatus.cancelled];
+
   test(
-    'cancellation pending blocks cancel and delete without a request',
+    'blocked cancel and delete return job_state without a request',
     () async {
       final repo = MutateJobs(), mutate = MutateJob(repo);
+      final blockedCancel = isA<Failure<TrainingJob>>().having(
+        (result) => result.error.code,
+        'code',
+        'job_state',
+      );
+      final blockedDelete = isA<Failure<void>>().having(
+        (result) => result.error.code,
+        'code',
+        'job_state',
+      );
       for (final status in JobStatus.values) {
-        final cancelled = await mutate.cancel(
-          job(status, cancellationPending: true),
-          1,
-        );
+        final pending = policyJob(status, cancellationPending: true);
+        expect(await mutate.cancel(pending, 1), blockedCancel);
+        expect(await mutate.delete(datasetId, pending, 1), blockedDelete);
+      }
+      for (final status in terminal) {
+        expect(await mutate.cancel(policyJob(status), 1), blockedCancel);
         expect(
-          (cancelled as Failure<TrainingJob>).error.code,
-          'job_state',
-          reason: '$status',
-        );
-        final removed = await mutate.delete(
-          job(status, cancellationPending: true),
-          1,
-        );
-        expect(
-          (removed as Failure<void>).error.code,
-          'job_state',
-          reason: '$status',
+          await mutate.delete(
+            datasetId,
+            policyJob(status, cleanupPending: true),
+            1,
+          ),
+          blockedDelete,
         );
       }
       expect(repo.cancels, 0);
-      expect(repo.deletes, 0);
+      expect(repo.deletedIds, isEmpty);
     },
   );
-  test('cleanup pending blocks delete but not an active cancel', () async {
-    final repo = MutateJobs(), mutate = MutateJob(repo);
-    for (final status in [
-      JobStatus.completed,
-      JobStatus.failed,
-      JobStatus.cancelled,
-    ]) {
-      final removed = await mutate.delete(job(status, cleanupPending: true), 1);
-      expect(
-        (removed as Failure<void>).error.code,
-        'job_state',
-        reason: '$status',
-      );
-    }
-    expect(repo.deletes, 0);
-    for (final status in [JobStatus.queued, JobStatus.running]) {
-      final cancelled = await mutate.cancel(
-        job(status, cleanupPending: true),
-        1,
-      );
-      expect(cancelled, isA<Success<TrainingJob>>(), reason: '$status');
-    }
-    expect(repo.cancels, 2);
-  });
+
   test(
-    'failed and terminal jobs cannot be cancelled; clean terminal deletes',
+    'active cleanup allows cancel and a clean terminal job allows delete',
     () async {
       final repo = MutateJobs(), mutate = MutateJob(repo);
-      for (final status in [
-        JobStatus.completed,
-        JobStatus.failed,
-        JobStatus.cancelled,
-      ]) {
-        final cancelled = await mutate.cancel(job(status), 1);
+      for (final status in [JobStatus.queued, JobStatus.running]) {
+        final before = repo.cancels;
         expect(
-          (cancelled as Failure<TrainingJob>).error.code,
-          'job_state',
-          reason: '$status',
+          await mutate.cancel(policyJob(status, cleanupPending: true), 1),
+          isA<Success<TrainingJob>>(),
         );
+        expect(repo.cancels, before + 1);
       }
-      expect(repo.cancels, 0);
       expect(
-        await mutate.delete(job(JobStatus.completed), 1),
+        await mutate.delete(datasetId, policyJob(JobStatus.completed), 1),
         isA<Success<void>>(),
       );
-      expect(repo.deletes, 1);
-      expect(
-        await mutate.cancel(job(JobStatus.running), 1),
-        isA<Success<TrainingJob>>(),
-      );
-      expect(repo.cancels, 1);
+      expect(repo.deletedIds, [datasetId]);
     },
   );
 }

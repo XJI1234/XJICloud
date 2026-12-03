@@ -1,26 +1,20 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xjicloud_mobile/app/session_coordinator.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/dataset_manifest.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/job_event_port.dart';
 import 'package:xjicloud_mobile/features/dataset_training/domain/training_job.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/training_job_repository.dart';
-import 'package:xjicloud_mobile/features/dataset_training/domain/training_output_port.dart';
 import 'package:xjicloud_mobile/features/dataset_training/presentation/training_job_panel.dart';
 import 'package:xjicloud_mobile/features/dataset_training/presentation/upload_controller.dart';
-import 'package:xjicloud_mobile/shared/domain/cancellation.dart';
-import 'package:xjicloud_mobile/shared/domain/domain_error.dart';
 import 'package:xjicloud_mobile/shared/domain/result.dart';
 import 'package:xjicloud_mobile/shared/l10n/app_localizations.dart';
 
 import '../identity/session_policy_test.dart' show MemoryStore, session;
-import 'submit_dataset_test.dart' show Journal, Storage, Sources;
+import 'job_policy_test.dart' show Events;
+import 'resume_dataset_test.dart' show Outputs;
+import 'submit_dataset_test.dart' show Jobs, Journal, Storage, Sources;
 
 /// 将训练任务放入对应的数据集列表行。
-Dataset datasetForJob(TrainingJob job) => Dataset(
-  id: job.id,
+Dataset datasetForJob(TrainingJob job, {String? datasetId}) => Dataset(
+  id: datasetId ?? job.id,
   projectId: job.projectId,
   name: job.name,
   status: DatasetStatus.ready,
@@ -31,72 +25,22 @@ Dataset datasetForJob(TrainingJob job) => Dataset(
   job: job,
 );
 
-class PanelJobs implements TrainingJobRepository {
+class PanelJobs extends Jobs {
   PanelJobs(this.jobs);
   final List<TrainingJob> jobs;
+
+  /// Lists the jobs as ready dataset rows.
   @override
   Future<Result<List<Dataset>>> list(String projectId, int generation) async =>
       Success(jobs.map(datasetForJob).toList());
+
+  /// Looks up the corresponding REST snapshot.
   @override
   Future<Result<TrainingJob>> get(String jobId, int generation) async =>
       Success(jobs.firstWhere((job) => job.id == jobId));
-  @override
-  Future<Result<DatasetTicket>> create(
-    String projectId,
-    String name,
-    DatasetManifest manifest,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<Dataset>> complete(
-    String projectId,
-    String jobId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<Dataset>> getDataset(
-    String projectId,
-    String datasetId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> startTraining(
-    String datasetId,
-    int generation,
-  ) async => const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<TrainingJob>> cancel(String jobId, int generation) async =>
-      const Failure(DomainError('unsupported'));
-  @override
-  Future<Result<void>> delete(String jobId, int generation) async =>
-      const Failure(DomainError('unsupported'));
 }
 
-class PanelEvents implements JobEventPort {
-  @override
-  Stream<JobProgress> subscribe(String id, int g, Cancellation c) {
-    final stream = StreamController<JobProgress>();
-    c.listen(stream.close);
-    return stream.stream;
-  }
-}
-
-class PanelOutputs implements TrainingOutputPort {
-  @override
-  Future<Result<TrainingOutputRef>> download(
-    String userId,
-    String jobId,
-    String url,
-    Cancellation cancellation,
-    void Function(int, int?) onProgress,
-  ) async => Success(
-    TrainingOutputRef(id: 'o', userId: userId, jobId: jobId, sizeBytes: 4),
-  );
-  @override
-  Future<Result<void>> remove(TrainingOutputRef output) async =>
-      const Success(null);
-}
-
+/// Builds a row with the cloud and business status shown in the panel.
 TrainingJob panelJob({
   String id = 'j',
   JobStatus status = JobStatus.completed,
@@ -121,6 +65,7 @@ TrainingJob panelJob({
   updatedAt: DateTime.utc(2026),
 );
 
+/// Mounts the panel with seeded jobs and an active session.
 Future<(UploadController, SessionCoordinator)> pumpPanel(
   WidgetTester tester, {
   required List<TrainingJob> jobs,
@@ -136,9 +81,9 @@ Future<(UploadController, SessionCoordinator)> pumpPanel(
     Sources(),
     Storage(),
     Journal(),
-    PanelEvents(),
+    Events(),
     sessions,
-    outputs: withOutputs ? PanelOutputs() : null,
+    outputs: withOutputs ? Outputs() : null,
   )..synchronize();
   await tester.pumpWidget(
     MaterialApp(
@@ -165,6 +110,7 @@ Future<(UploadController, SessionCoordinator)> pumpPanel(
   return (controller, sessions);
 }
 
+/// Unmounts the panel before disposing its controller and session.
 Future<void> disposePanel(
   WidgetTester tester,
   (UploadController, SessionCoordinator) panel,
@@ -184,7 +130,6 @@ void main() {
           panelJob(
             status: JobStatus.cancelled,
             cancellationPending: true,
-            cleanupPending: true,
             computeStatus: 'UNRECOGNIZED_CLOUD',
             cloudStatus: 'running',
             computeStatusReason: 'provider quota',
@@ -193,7 +138,7 @@ void main() {
       );
       expect(find.text('Cancellation request accepted'), findsOneWidget);
       expect(find.text('Cancellation in progress'), findsOneWidget);
-      expect(find.text('Cleaning up cloud resources'), findsOneWidget);
+      expect(find.text('Cleaning up cloud resources'), findsNothing);
       expect(find.text('Compute task running'), findsOneWidget);
       expect(find.text('Status reason: provider quota'), findsOneWidget);
       expect(find.text('Cancel job'), findsNothing);
@@ -249,10 +194,11 @@ void main() {
     (tester) async {
       final panel = await pumpPanel(
         tester,
-        jobs: [panelJob()],
+        jobs: [panelJob(computeStatus: 'SOMETHING_ELSE')],
         withOutputs: true,
       );
       expect(find.text('Completed'), findsOneWidget);
+      expect(find.textContaining('Compute task'), findsNothing);
       expect(find.text('Delete dataset'), findsOneWidget);
       expect(find.text('Cancel job'), findsNothing);
       expect(find.text('Download training output'), findsOneWidget);
@@ -285,6 +231,8 @@ void main() {
           cleanupPending: true,
           computeStatusReason: 'evicted',
         ),
+        panelJob(id: 'clean'),
+        panelJob(id: 'active', status: JobStatus.running),
       ],
       withOutputs: true,
     );
@@ -293,14 +241,6 @@ void main() {
     expect(find.text('Status reason: evicted'), findsOneWidget);
     expect(find.text('Cancel job'), findsNothing);
     expect(find.text('Delete dataset'), findsNothing);
-    await disposePanel(tester, panel);
-  });
-  testWidgets('unknown cloud status shows no cloud status row', (tester) async {
-    final panel = await pumpPanel(
-      tester,
-      jobs: [panelJob(computeStatus: 'SOMETHING_ELSE')],
-    );
-    expect(find.textContaining('Compute task'), findsNothing);
     await disposePanel(tester, panel);
   });
   testWidgets('long status reason stays readable at 200 percent text scale', (

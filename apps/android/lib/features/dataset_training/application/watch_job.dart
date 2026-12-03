@@ -8,6 +8,10 @@ import '../domain/job_policy.dart';
 import '../domain/training_job.dart';
 import '../domain/training_job_repository.dart';
 
+/// Only two known server times can prove one observation predates another.
+bool _isBefore(DateTime? left, DateTime? right) =>
+    left != null && right != null && left.isBefore(right);
+
 final class JobWatchLease {
   JobWatchLease(this._release);
   void Function()? _release;
@@ -29,12 +33,15 @@ final class JobWatchers {
     int generation,
     bool Function() current,
     void Function(TrainingJob) onChange, {
+    TrainingJob? initialSnapshot,
     void Function(DomainError)? onError,
   }) {
     final key = '$generation:$id';
     final watch = _watches.putIfAbsent(
       key,
-      () => _WatchJob(repository, events, id, generation, current),
+      () =>
+          _WatchJob(repository, events, id, generation, current)
+            ..snapshot = initialSnapshot,
     );
     final observer = _Observer(onChange, onError);
     watch.observers.add(observer);
@@ -59,6 +66,17 @@ final class JobWatchers {
   /// 立即校正并重新开始已确认结束的观察（例如取消响应带回新的 pending）。
   void refresh(String id, int generation) =>
       _watches['$generation:$id']?.refresh();
+
+  /// Reconcile a pending cancellation from a complete list or mutation response.
+  void reconcileCancellation(TrainingJob job, int generation) {
+    final watch = _watches['$generation:${job.id}'];
+    if (watch == null || _isBefore(job.updatedAt, watch._observedAt)) return;
+    watch.snapshot = job;
+    watch._lastEvent = null;
+    watch._closeEvents();
+    watch.refresh();
+  }
+
   void dispose() {
     for (final w in _watches.values) {
       w.stop();
@@ -95,6 +113,10 @@ final class _WatchJob {
   int _revision = 0, _request = 0, _epoch = 0;
   bool _active = false, _degraded = false, _finished = false;
   bool get valid => _active && current() && observers.isNotEmpty;
+
+  /// The first SSE event may arrive before a full snapshot is available.
+  DateTime? get _observedAt => _lastEvent?.updatedAt ?? snapshot?.updatedAt;
+
   void start() {
     if (_active) return;
     _active = true;
@@ -167,14 +189,14 @@ final class _WatchJob {
         .listen(
           (event) {
             if (!valid || _connection != token || event.jobId != id) return;
-            if (isOlderSnapshot(event.updatedAt, snapshot?.updatedAt)) return;
+            if (_isBefore(event.updatedAt, _observedAt)) return;
             _revision++;
             _lastEvent = event;
             final wasDegraded = _degraded;
             _degraded = false;
             snapshot = snapshot?.progressUpdate(event);
             _emit();
-            if (needsTerminalSnapshot(event.status)) {
+            if (!isActiveJob(event.status)) {
               // 终态事件没有产物/详细错误；先取完整快照，CANCELLED 同时关闭 SSE。
               if (event.status == JobStatus.cancelled) _closeEvents();
               refresh();
@@ -210,13 +232,18 @@ final class _WatchJob {
       return;
     }
     // 终态事件必须由完整快照补齐；严格更旧的响应既不能确认清理结束，也不能覆盖较新状态。
+    final observedStatus =
+        _lastEvent?.status ??
+        (snapshot?.status == JobStatus.cancelled && shouldWatchJob(snapshot!)
+            ? JobStatus.cancelled
+            : null);
+    final currentTime = _observedAt;
     final pendingTerminal =
-        _lastEvent != null &&
-        needsTerminalSnapshot(_lastEvent!.status) &&
-        full.status != _lastEvent!.status &&
-        !isNewerSnapshot(full.updatedAt, snapshot?.updatedAt);
-    if (pendingTerminal ||
-        isOlderSnapshot(full.updatedAt, snapshot?.updatedAt)) {
+        observedStatus != null &&
+        !isActiveJob(observedStatus) &&
+        full.status != observedStatus &&
+        !_isBefore(currentTime, full.updatedAt);
+    if (pendingTerminal || _isBefore(full.updatedAt, currentTime)) {
       _degraded = true;
       _schedule();
       return;
@@ -230,13 +257,14 @@ final class _WatchJob {
       _finished = true;
       _cancelTimer();
       _closeEvents();
-    } else if (isActiveJob(full.status)) {
-      if (_connection == null) _connect();
-      _schedule();
+      return;
+    }
+    if (isActiveJob(full.status)) {
+      _connect();
     } else {
       // 终态但仍是 pending：关闭 SSE，保留 15 秒完整 GET 直到两项归零。
       _closeEvents();
-      _schedule();
     }
+    _schedule();
   }
 }
