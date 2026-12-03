@@ -15,18 +15,18 @@ training:
       max-runtime-seconds: 21600
     autodl:
       # 官方 image_uuid（私有镜像 UUID）
-      image-uuid: ""
+      image-uuid: "image-a2e91d9d1c1f"
       # 官方 gpu_name_set：可调度 GPU 型号，例如 ["RTX 4090"]
-      gpu-name-set: []
+      gpu-name-set: ["NVIDIA GeForce RTX 4090"]
       # 官方 cuda_v，如 118
-      cuda-version: 0
+      cuda-version: 122
       gpu-count: 1
-      cpu-num-from: 0
-      cpu-num-to: 0
-      memory-size-from-gib: 0
-      memory-size-to-gib: 0
-      price-from-milli: 0
-      price-to-milli: 0
+      cpu-num-from: 8
+      cpu-num-to: 32
+      memory-size-from-gib: 32
+      memory-size-to-gib: 128
+      price-from-milli: 100
+      price-to-milli: 9000
       deployment-type: Container
       reuse-container: true
       # 应用侧运行上限（秒），到点后取消并清理部署
