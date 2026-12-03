@@ -20,7 +20,6 @@ import type {
   SkippedFile,
 } from '@/features/dataset-training/domain/entities/dataset-preprocessing.entity'
 
-type HandlingMode = 'manual' | 'automatic'
 type RecommendationState = 'ready' | 'processing' | 'progress' | 'error'
 type FolderClassification = { jpeg: number; nonJpeg: number; nonImage: number }
 type RecommendationCounts = {
@@ -54,7 +53,7 @@ const { formatDateTime } = useFormatDateTime()
 const folderInputRef = ref<HTMLInputElement | null>(null)
 const datasetName = ref('')
 const folderSummary = ref<FolderSummary | null>(null)
-const mode = ref<HandlingMode | null>(null)
+const manualMode = ref(false)
 const scanFailed = ref(false)
 const rules = ref<ProcessingRules>({ directories: null, nonImages: null, nonJpeg: null })
 const preparedDataset = ref<PreparedDataset | null>(null)
@@ -113,11 +112,6 @@ const statusMessage = ref('')
 const errorMessage = ref('')
 
 const nestedFiles = computed(() => folderSummary.value?.sources.some((source) => source.nested) ?? false)
-const hasRuleCategories = computed(
-  () => folderSummary.value?.sources.some((source) => source.kind !== 'jpeg') ?? false,
-)
-const needsHandlingChoice = computed(() => nestedFiles.value || hasRuleCategories.value)
-
 const folderRuleProjection = computed(() =>
   folderSummary.value ? training.resolveFolderRules(folderSummary.value, rules.value) : null,
 )
@@ -151,18 +145,6 @@ const recommendationCounts = computed<RecommendationCounts>(() => {
   }
 })
 
-const showNonImageRules = computed(() => (folderRuleProjection.value?.nonImageSources.length ?? 0) > 0)
-const showNonJpegRules = computed(() => (folderRuleProjection.value?.nonJpegSources.length ?? 0) > 0)
-const showManualReselectPrompt = computed(
-  () => mode.value === 'manual' || (folderRuleProjection.value?.manualCategories.length ?? 0) > 0,
-)
-
-const automaticRulesComplete = computed(() => {
-  const projection = folderRuleProjection.value
-  return mode.value === 'automatic' && projection !== null &&
-    projection.unresolvedCategories.length === 0 && projection.manualCategories.length === 0
-})
-
 const canConfirm = computed(
   () =>
     !processing.value &&
@@ -178,19 +160,16 @@ const hasConversionFailures = computed(
   () => (preparedProjection.value?.skipped.conversionFailed ?? 0) > 0,
 )
 const folderActionLabel = computed(() =>
-  mode.value === 'manual' || scanFailed.value || hasConversionFailures.value
+  manualMode.value || scanFailed.value || hasConversionFailures.value
     ? t('dataset.reselectFolder')
     : t('dataset.selectFolder'),
 )
 
-const manualSources = computed(() => {
-  const projection = folderRuleProjection.value
-  if (!projection || !mode.value) return []
-  if (mode.value === 'manual') return projection.scopedSources.filter((source) => source.kind !== 'jpeg')
-  return projection.manualCategories.flatMap((category) =>
-    category === 'nonImages' ? projection.nonImageSources : projection.nonJpegSources,
-  )
-})
+// Show non-JPEG files in the selected scope when the user chooses manual handling.
+const manualSources = computed(() => manualMode.value
+  ? (folderRuleProjection.value?.scopedSources ?? []).filter((source) => source.kind !== 'jpeg')
+  : [],
+)
 
 const detailRows = computed<DetailRow[]>(() => {
   const projection = preparedProjection.value
@@ -275,7 +254,7 @@ async function applyRules(
 
   preparedDataset.value = result
   detailPage.value = 0
-  const projection = training.projectPrepared(result)
+  const projection = preparedProjection.value!
   if (projection.archiveError === 'DATASET_NO_IMAGES') {
     statusMessage.value = t('dataset.noImagesPrepared')
     return true
@@ -291,7 +270,7 @@ async function applyRules(
 // Drop the selected folder and its derived state together.
 function resetFolder() {
   folderSummary.value = null
-  mode.value = null
+  manualMode.value = false
   scanFailed.value = false
   recommendationVisible.value = false
   recommendationState.value = 'ready'
@@ -332,7 +311,6 @@ async function handleFolderSelect(event: Event) {
       await applyRules(summary, rules.value, generation)
     } else {
       processing.value = false
-      mode.value = 'automatic'
       recommendationVisible.value = true
     }
   } catch (error) {
@@ -345,13 +323,6 @@ async function handleFolderSelect(event: Event) {
   }
 }
 
-// Switch between manual and automatic handling.
-function selectMode(nextMode: HandlingMode) {
-  if (processing.value || pending.value) return
-  mode.value = nextMode
-  clearPreparedResult()
-}
-
 // Leave the recommendation untouched and let the user organize files locally.
 function enterManualMode() {
   if (processing.value || pending.value) return
@@ -359,14 +330,13 @@ function enterManualMode() {
   recommendationState.value = 'ready'
   recommendationProgress.value = { current: 0, total: 0 }
   recommendationError.value = ''
-  mode.value = 'manual'
+  manualMode.value = true
   clearPreparedResult()
 }
 
 // Run the current recommendation through the existing preprocessing flow.
 function acceptRecommendation() {
   if (processing.value || pending.value || recommendationCounts.value.upload === 0) return
-  mode.value = 'automatic'
   void processFolder()
 }
 
@@ -374,13 +344,6 @@ function acceptRecommendation() {
 function selectDirectoryScope(scope: NonNullable<ProcessingRules['directories']>) {
   if (processing.value || pending.value) return
   rules.value = { ...rules.value, directories: scope }
-  clearPreparedResult()
-}
-
-// Update how non-image files are handled.
-function selectNonImageRule(rule: NonNullable<ProcessingRules['nonImages']>) {
-  if (processing.value || pending.value) return
-  rules.value = { ...rules.value, nonImages: rule }
   clearPreparedResult()
 }
 
@@ -394,7 +357,7 @@ function selectNonJpegRule(rule: NonNullable<ProcessingRules['nonJpeg']>) {
 // Apply explicitly selected preprocessing rules before enabling upload.
 async function processFolder() {
   const summary = folderSummary.value
-  if (!summary || !automaticRulesComplete.value || processing.value || pending.value) return
+  if (!summary || !recommendationVisible.value || processing.value || pending.value) return
   clearPreparedResult()
   recommendationError.value = ''
   const total = rules.value.nonJpeg === 'convert' ? folderRuleProjection.value?.nonJpegSources.length ?? 0 : 0
@@ -540,63 +503,7 @@ async function uploadArchive() {
       </div>
     </div>
 
-    <fieldset v-if="folderSummary && needsHandlingChoice && !recommendationVisible && mode === null" class="dataset-rule-group" :disabled="processing || pending">
-      <legend>{{ t('dataset.handlingMode') }}</legend>
-      <label class="dataset-rule-choice">
-        <input type="radio" name="dataset-mode" :checked="mode === 'manual'" :disabled="processing || pending" @change="selectMode('manual')" />
-        {{ t('dataset.manualMode') }}
-      </label>
-      <label class="dataset-rule-choice">
-        <input type="radio" name="dataset-mode" :checked="mode === 'automatic'" :disabled="processing || pending" @change="selectMode('automatic')" />
-        {{ t('dataset.automaticMode') }}
-      </label>
-    </fieldset>
-
-    <p v-if="showManualReselectPrompt" class="upload-status">{{ t('dataset.manualReselect') }}</p>
-
-    <div v-if="folderSummary && mode === 'automatic' && !recommendationVisible && !processing && !preparedDataset && !automaticRulesComplete" class="dataset-preprocessing-rules">
-      <fieldset v-if="nestedFiles" class="dataset-rule-group" :disabled="processing || pending">
-        <legend>{{ t('dataset.directoryRule') }}</legend>
-        <label class="dataset-rule-choice">
-          <input type="radio" name="dataset-directories" :checked="rules.directories === 'root-only'" :disabled="processing || pending" @change="selectDirectoryScope('root-only')" />
-          {{ t('dataset.rootOnly') }}
-        </label>
-        <label class="dataset-rule-choice">
-          <input type="radio" name="dataset-directories" :checked="rules.directories === 'recursive'" :disabled="processing || pending" @change="selectDirectoryScope('recursive')" />
-          {{ t('dataset.includeSubfolders') }}
-        </label>
-      </fieldset>
-
-      <template v-if="mode === 'automatic'">
-        <fieldset v-if="showNonImageRules" class="dataset-rule-group" :disabled="processing || pending">
-          <legend>{{ t('dataset.nonImageRule') }}</legend>
-          <label class="dataset-rule-choice">
-            <input type="radio" name="dataset-non-images" :checked="rules.nonImages === 'manual'" :disabled="processing || pending" @change="selectNonImageRule('manual')" />
-            {{ t('dataset.manualNonImages') }}
-          </label>
-          <label class="dataset-rule-choice">
-            <input type="radio" name="dataset-non-images" :checked="rules.nonImages === 'ignore'" :disabled="processing || pending" @change="selectNonImageRule('ignore')" />
-            {{ t('dataset.ignoreNonImages') }}
-          </label>
-        </fieldset>
-
-        <fieldset v-if="showNonJpegRules" class="dataset-rule-group" :disabled="processing || pending">
-          <legend>{{ t('dataset.nonJpegRule') }}</legend>
-          <label class="dataset-rule-choice">
-            <input type="radio" name="dataset-non-jpeg" :checked="rules.nonJpeg === 'manual'" :disabled="processing || pending" @change="selectNonJpegRule('manual')" />
-            {{ t('dataset.manualNonJpeg') }}
-          </label>
-          <label class="dataset-rule-choice">
-            <input type="radio" name="dataset-non-jpeg" :checked="rules.nonJpeg === 'convert'" :disabled="processing || pending" @change="selectNonJpegRule('convert')" />
-            {{ t('dataset.convertNonJpeg') }}
-          </label>
-        </fieldset>
-
-        <AppButton :disabled="!automaticRulesComplete || processing || pending" @click="processFolder">
-          {{ t('dataset.processFolder') }}
-        </AppButton>
-      </template>
-    </div>
+    <p v-if="manualMode" class="upload-status">{{ t('dataset.manualReselect') }}</p>
 
     <div v-if="preparedDataset || detailRows.length > 0" class="dataset-prepared-summary">
       <p v-if="preparedProjection" class="dataset-archive-summary">
@@ -714,40 +621,6 @@ async function uploadArchive() {
   gap: 8px 16px;
   color: var(--ink-muted);
   font-size: 13px;
-}
-
-.dataset-rule-group {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-
-.dataset-rule-group legend {
-  width: 100%;
-  margin-bottom: 4px;
-  font-weight: 600;
-}
-
-.dataset-rule-choice {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-
-.dataset-rule-group:disabled .dataset-rule-choice {
-  cursor: default;
-}
-
-.dataset-preprocessing-rules {
-  display: grid;
-  gap: 12px;
 }
 
 .dataset-detail-list {

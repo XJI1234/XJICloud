@@ -28,8 +28,8 @@ export function useDatasetTraining() {
     submit: (input: Parameters<typeof submitDatasetUseCase>[1]) =>
       submitDatasetUseCase({ jobs: container.jobs, objectStorage: container.objectStorage }, input),
     list: (projectId: string) => container.jobs.listDatasets!(projectId),
-    startTraining: (datasetId: string, provider?: TrainingProvider) =>
-      startTrainingUseCase({ jobs: container.jobs }, { datasetId, provider }),
+    startTraining: (datasetId: string, provider: TrainingProvider) =>
+      startTrainingUseCase(container.jobs, datasetId, provider),
     deleteDataset: (datasetId: string) => container.jobs.deleteDataset!(datasetId),
     cancelJob: (jobId: string) => container.jobs.cancel(jobId),
     watchHub: container.jobWatch,

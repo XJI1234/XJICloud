@@ -2,8 +2,7 @@ import { DomainError } from '@/shared/domain-error'
 import { err, ok, type Result } from '@/shared/result'
 import type { DatasetPreparationProgress, DatasetSource, FolderSummary, PreparedDataset, PreparedImage, ProcessingRules, SkippedFile } from '../../domain/entities/dataset-preprocessing.entity'
 import type { ImageConversionPort } from '../../domain/repositories/image-conversion.port'
-import { applyFolderRules } from '../../domain/services/dataset-preprocessing.service'
-import { checkImageFile, checkJpegFile } from '../../domain/services/dataset-file-check.service'
+import { applyFolderRules, datasetImageFormat } from '../../domain/services/dataset-preprocessing.service'
 
 function comparePaths(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
@@ -38,14 +37,14 @@ export async function inspectDatasetFolderUseCase(files: readonly File[]): Promi
 
     const originalName = file.name
     const relativeSegments = segments.slice(1)
-    const isImage = await checkImageFile(file)
-    const isJpeg = isImage && await checkJpegFile(file)
+    const format = datasetImageFormat(originalName)
+    const kind = format === 'jpeg' ? 'jpeg' : format ? 'non-jpeg' : 'non-image'
     sources.push({
       relativePath: relativeSegments.join('/'),
       originalName,
       nested: relativeSegments.length > 1,
       file,
-      kind: !isImage ? 'non-image' : isJpeg ? 'jpeg' : 'non-jpeg',
+      kind,
     })
   }
 
@@ -113,7 +112,7 @@ export async function prepareDatasetUseCase(
         continue
       }
 
-      if (!await checkJpegFile(output)) {
+      if (datasetImageFormat(output.name) !== 'jpeg') {
         skippedBySource.set(source, {
           source,
           reason: 'conversion-failed',

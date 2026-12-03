@@ -76,7 +76,7 @@ function acceptPlan() {
         <label v-if="showConversionRule" class="recommendation-rule"><input type="checkbox" :checked="convertNonJpeg" @change="updateConversion"> <span>{{ t('dataset.convertNonJpeg') }}</span></label>
         <p v-if="showNonImageRule" class="recommendation-note">{{ t('dataset.recommendationIgnore') }}</p>
       </fieldset>
-      <section class="recommendation-preview" :aria-label="t('dataset.recommendationPreview')">
+      <section class="recommendation-preview" :aria-label="t('dataset.recommendationPreview')" aria-live="polite" aria-atomic="true">
         <h3>{{ t('dataset.recommendationPreview') }}</h3>
         <dl><div><dt>{{ t('dataset.recommendationUpload') }}</dt><dd>{{ counts.upload }}</dd></div><div><dt>{{ t('dataset.recommendationUnchanged') }}</dt><dd>{{ counts.unchanged }}</dd></div><div><dt>{{ t('dataset.recommendationConvert') }}</dt><dd>{{ counts.convert }}</dd></div><div><dt>{{ t('dataset.recommendationIgnored') }}</dt><dd>{{ counts.ignored }}</dd></div><div><dt>{{ t('dataset.recommendationExcluded') }}</dt><dd>{{ counts.excluded }}</dd></div><div v-if="(counts.notConverted ?? 0) > 0"><dt>{{ t('dataset.recommendationNotConverted') }}</dt><dd>{{ counts.notConverted }}</dd></div></dl>
       </section>

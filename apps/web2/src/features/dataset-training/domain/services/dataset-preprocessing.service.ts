@@ -1,5 +1,13 @@
 import type { DatasetSource, FolderRuleApplication, FolderSummary, ProcessingRuleCategory, ProcessingRules } from '../entities/dataset-preprocessing.entity'
 
+/** Classify by final filename extension, without reading file contents or MIME. */
+export function datasetImageFormat(name: string): 'jpeg' | 'png-webp' | 'heif' | null {
+  if (/\.(jpg|jpeg)$/i.test(name)) return 'jpeg'
+  if (/\.(png|webp)$/i.test(name)) return 'png-webp'
+  if (/\.(heic|heif|hif)$/i.test(name)) return 'heif'
+  return null
+}
+
 // With nested files, categories cannot be resolved until the directory scope is chosen.
 export function applyFolderRules(summary: FolderSummary, rules: ProcessingRules): FolderRuleApplication {
   if (rules.directories === null && summary.sources.some((source) => source.nested)) {

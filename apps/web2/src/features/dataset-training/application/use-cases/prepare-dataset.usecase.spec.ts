@@ -36,7 +36,11 @@ describe('inspect dataset folder', () => {
     const rootJpeg = withRelativePath(new File(['not jpeg bytes'], 'same.JPEG', { type: 'text/plain' }), 'photos/same.JPEG')
     const nestedJpeg = withRelativePath(new File(['not jpeg bytes'], 'same.JPEG', { type: 'text/plain' }), 'photos/nested/same.JPEG')
     const png = withRelativePath(new File(['not png bytes'], 'image.png', { type: 'image/jpeg' }), 'photos/image.png')
-    const text = withRelativePath(new File(['not an image'], 'notes.txt', { type: 'image/jpeg' }), 'photos/notes.txt')
+    const text = withRelativePath(new File(['not an image'], 'notes.jpg.txt', { type: 'image/jpeg' }), 'photos/notes.jpg.txt')
+
+    for (const property of ['type', 'arrayBuffer', 'text', 'stream', 'slice']) {
+      Object.defineProperty(rootJpeg, property, { get: () => { throw new Error(`Read ${property} during folder inspection`) } })
+    }
 
     const [error, summary] = await inspectDatasetFolderUseCase([rootJpeg, nestedJpeg, png, text])
 
@@ -46,11 +50,28 @@ describe('inspect dataset folder', () => {
       { relativePath: 'same.JPEG', originalName: 'same.JPEG', nested: false, kind: 'jpeg' },
       { relativePath: 'nested/same.JPEG', originalName: 'same.JPEG', nested: true, kind: 'jpeg' },
       { relativePath: 'image.png', originalName: 'image.png', nested: false, kind: 'non-jpeg' },
-      { relativePath: 'notes.txt', originalName: 'notes.txt', nested: false, kind: 'non-image' },
+      { relativePath: 'notes.jpg.txt', originalName: 'notes.jpg.txt', nested: false, kind: 'non-image' },
     ])
     expect(summary?.sources.map(({ file }) => file)).toEqual([rootJpeg, nestedJpeg, png, text])
     expect(summary?.sources[0].file).toBe(rootJpeg)
     expect(summary?.sources[1].file).toBe(nestedJpeg)
+  })
+
+  it.each([
+    ['photo.png.jPg', 'jpeg'],
+    ['photo.jpg.PNG', 'non-jpeg'],
+    ['photo.WeBp', 'non-jpeg'],
+    ['photo.HEIC', 'non-jpeg'],
+    ['photo.HeIf', 'non-jpeg'],
+    ['photo.HIF', 'non-jpeg'],
+    ['photo.jpeg.', 'non-image'],
+    ['photo.gif', 'non-image'],
+  ])('classifies %s by its final suffix', async (name, kind) => {
+    const file = withRelativePath(new File([], name), `photos/${name}`)
+    const [error, summary] = await inspectDatasetFolderUseCase([file])
+
+    expect(error).toBeNull()
+    expect(summary?.sources[0]?.kind).toBe(kind)
   })
 
   it('preserves a POSIX backslash basename as a root file distinct from a nested path', async () => {
