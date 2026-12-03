@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record CreateDatasetResponse(
-        UUID jobId,
+        UUID datasetId,
         String manifestUploadUrl,
         List<PresignedUploadItem> uploads
 ) {

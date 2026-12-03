@@ -85,10 +85,7 @@ void main() {
           tester.getTopLeft(
                 find.descendant(
                   of: find.byType(BottomSheet),
-                  matching: find.widgetWithText(
-                    FilledButton,
-                    'Upload images and train',
-                  ),
+                  matching: find.widgetWithText(FilledButton, 'Upload images'),
                 ),
               ) +
               const Offset(32, 16),
@@ -120,10 +117,7 @@ void main() {
         tester.getTopLeft(
               find.descendant(
                 of: find.byType(BottomSheet),
-                matching: find.widgetWithText(
-                  FilledButton,
-                  'Upload images and train',
-                ),
+                matching: find.widgetWithText(FilledButton, 'Upload images'),
               ),
             ) +
             const Offset(32, 16),
@@ -165,9 +159,7 @@ void main() {
       expect(find.text('Fixed destination project'), findsOneWidget);
       await tester.tap(find.byType(ListTile).first);
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(FilledButton, 'Upload images and train'),
-      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Upload images'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('choose-dataset-images')), findsOneWidget);
       await tester.tap(find.byKey(const Key('choose-dataset-images')));

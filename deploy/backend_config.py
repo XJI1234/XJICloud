@@ -113,15 +113,18 @@ def merge_defaults(defaults, existing):
 
 
 TEMPLATE = Path(__file__).resolve().parent / "config/application-prod.yml.example"
-SECRET = re.compile(r"password|secret|access[-_]?key|token|credential", re.I)
+SECRET = re.compile(r"password|secret|access[-_]?key|api[-_]?key|token|credential", re.I)
 OPTIONAL_STRINGS = {"spring.data.redis.password", "xjicloud.sms.access-key-id",
-                    "xjicloud.sms.access-key-secret", "xjicloud.sms.sign-name", "xjicloud.sms.template-code"}
+                    "xjicloud.sms.access-key-secret", "xjicloud.sms.sign-name", "xjicloud.sms.template-code",
+                    "xjicloud.eci-manager.api-key", "xjicloud.eci-manager.training-image"}
 NOTES = {
     "spring.jpa.hibernate.ddl-auto": "首次空库可用update；已完成SQL迁移的生产库建议validate。",
     "xjicloud.jwt.secret": "仅首次缺失时自动生成；修改原密钥会使已有会话失效。",
     "xjicloud.worker.shared-secret": "仅首次缺失时自动生成；修改后须同步所有Worker。",
     "xjicloud.admin.default-password": "用于创建初始管理员；已有账号仅在sync-password-on-startup=true时同步此密码。",
     "xjicloud.sms.enabled": "仅接入阿里云PNVS；启用后需RAM凭据、赠送签名/匹配模板，向导不发送短信。",
+    "xjicloud.eci-manager.api-key": "须与ECI Manager的ECI_API_KEY一致；未启用训练时可留空。",
+    "xjicloud.eci-manager.training-image": "填写ECI可拉取的已上传镜像；留空时训练任务保持排队。",
     "xjicloud.cors.allowed-origins": "*允许所有来源；生产建议填写前端Origin，多个值用逗号分隔。",
 }
 

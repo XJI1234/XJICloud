@@ -5,6 +5,7 @@ import com.xjicloud.common.ApiResponse;
 import com.xjicloud.job.dto.CreateDatasetRequest;
 import com.xjicloud.job.dto.CreateDatasetResponse;
 import com.xjicloud.job.dto.JobResponse;
+import com.xjicloud.job.dto.StartTrainingRequest;
 import com.xjicloud.sse.JobProgressSseService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -25,9 +26,11 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class JobController {
 
     private final TrainingJobService trainingJobService;
+    private final DatasetService datasetService;
     private final JobProgressSseService jobProgressSseService;
 
-    public JobController(TrainingJobService trainingJobService, JobProgressSseService jobProgressSseService) {
+    public JobController(TrainingJobService trainingJobService, JobProgressSseService jobProgressSseService, DatasetService datasetService) {
+        this.datasetService = datasetService;
         this.trainingJobService = trainingJobService;
         this.jobProgressSseService = jobProgressSseService;
     }
@@ -38,24 +41,33 @@ public class JobController {
             @PathVariable UUID projectId,
             @Valid @RequestBody CreateDatasetRequest request
     ) {
-        return ApiResponse.ok(trainingJobService.createDataset(user, projectId, request));
+        return ApiResponse.ok(datasetService.create(user, projectId, request));
     }
 
-    @PostMapping("/projects/{projectId}/datasets/{jobId}/complete")
-    public ApiResponse<JobResponse> completeDataset(
-            @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID projectId,
-            @PathVariable UUID jobId
-    ) {
-        return ApiResponse.ok(trainingJobService.completeDataset(user, projectId, jobId));
+    @GetMapping("/projects/{projectId}/datasets")
+    public ApiResponse<List<DatasetService.Row>> listDatasets(@AuthenticationPrincipal UserAccount user, @PathVariable UUID projectId) {
+        return ApiResponse.ok(datasetService.list(user, projectId));
     }
 
-    @GetMapping("/projects/{projectId}/jobs")
-    public ApiResponse<List<JobResponse>> listProjectJobs(
+    @PostMapping("/datasets/{datasetId}/complete")
+    public ApiResponse<DatasetService.Row> completeUpload(@AuthenticationPrincipal UserAccount user, @PathVariable UUID datasetId) {
+        return ApiResponse.ok(datasetService.complete(user, datasetId));
+    }
+
+    @DeleteMapping("/datasets/{datasetId}")
+    public ApiResponse<Void> deleteDataset(@AuthenticationPrincipal UserAccount user, @PathVariable UUID datasetId) {
+        datasetService.delete(user, datasetId);
+        return ApiResponse.ok(null);
+    }
+
+    @PostMapping("/datasets/{datasetId}/training")
+    public ApiResponse<JobResponse> startTraining(
             @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID projectId
+            @PathVariable UUID datasetId,
+            @RequestBody(required = false) StartTrainingRequest request
     ) {
-        return ApiResponse.ok(trainingJobService.listProjectJobs(user, projectId));
+        return ApiResponse.ok(datasetService.start(user, datasetId,
+                TrainingProvider.parse(request == null ? null : request.provider())));
     }
 
     @GetMapping("/jobs/{jobId}")
@@ -83,12 +95,4 @@ public class JobController {
         return ApiResponse.ok(trainingJobService.cancelOwnedJob(user, jobId));
     }
 
-    @DeleteMapping("/jobs/{jobId}")
-    public ApiResponse<Void> deleteJob(
-            @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID jobId
-    ) {
-        trainingJobService.deleteOwnedJob(user, jobId);
-        return ApiResponse.ok(null);
-    }
 }

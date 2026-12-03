@@ -36,6 +36,43 @@ class DelayedJobs extends Jobs {
   }
 }
 
+/// GET 返回可推进的 updatedAt，用于验证只有更晚的服务端状态才能校正。
+class TimedJobs extends Jobs {
+  DateTime updated = DateTime.utc(2026);
+  @override
+  Future<Result<TrainingJob>> get(String id, int g) async {
+    gets++;
+    final base = job(status);
+    return Success(
+      TrainingJob(
+        id: base.id,
+        projectId: base.projectId,
+        name: base.name,
+        status: status,
+        progress: base.progress,
+        createdAt: base.createdAt,
+        updatedAt: updated,
+      ),
+    );
+  }
+}
+
+TrainingJob policyJob(
+  JobStatus status, {
+  bool cancellationPending = false,
+  bool cleanupPending = false,
+}) => TrainingJob(
+  id: 'j',
+  projectId: 'p',
+  name: 'scan',
+  status: status,
+  progress: 50,
+  cancellationPending: cancellationPending,
+  cleanupPending: cleanupPending,
+  createdAt: DateTime.utc(2026),
+  updatedAt: DateTime.utc(2026),
+);
+
 void main() {
   testWidgets('continuous healthy events cannot postpone the 15 second GET', (
     tester,
@@ -54,21 +91,115 @@ void main() {
     lease.release();
     registry.dispose();
   });
-  test('actual cancel and terminal delete policy', () {
-    for (final s in JobStatus.values) {
+  test('cancel, delete, watch and cleanup hints follow the web2 matrix', () {
+    for (final status in JobStatus.values) {
+      for (final cancellationPending in [false, true]) {
+        for (final cleanupPending in [false, true]) {
+          final job = policyJob(
+            status,
+            cancellationPending: cancellationPending,
+            cleanupPending: cleanupPending,
+          );
+          final active = isActiveJob(status);
+          final reason = '$status C=$cancellationPending L=$cleanupPending';
+          expect(
+            canCancelJob(job),
+            active && !cancellationPending,
+            reason: reason,
+          );
+          expect(
+            canDeleteJob(job),
+            !active && !cancellationPending && !cleanupPending,
+            reason: reason,
+          );
+          expect(
+            shouldWatchJob(job),
+            active || cancellationPending || cleanupPending,
+            reason: reason,
+          );
+          expect(
+            isCleanupPending(job),
+            cleanupPending && (cancellationPending || !active),
+            reason: reason,
+          );
+        }
+      }
+    }
+  });
+  test('FAILED is never cancellable and active cleanup still is', () {
+    expect(canCancelJob(policyJob(JobStatus.failed)), isFalse);
+    expect(canCancelJob(policyJob(JobStatus.cancelled)), isFalse);
+    expect(canCancelJob(policyJob(JobStatus.completed)), isFalse);
+    for (final status in [
+      JobStatus.pending,
+      JobStatus.uploading,
+      JobStatus.queued,
+      JobStatus.running,
+    ]) {
+      expect(canCancelJob(policyJob(status)), isTrue, reason: '$status');
       expect(
-        canCancelJob(s),
-        s != JobStatus.completed && s != JobStatus.cancelled,
+        canCancelJob(policyJob(status, cleanupPending: true)),
+        isTrue,
+        reason: '$status cleanup',
       );
       expect(
-        canDeleteJob(s),
-        [
-          JobStatus.completed,
-          JobStatus.failed,
-          JobStatus.cancelled,
-        ].contains(s),
+        canCancelJob(policyJob(status, cancellationPending: true)),
+        isFalse,
+        reason: '$status pending',
       );
     }
+    expect(canDeleteJob(policyJob(JobStatus.completed)), isTrue);
+    expect(
+      canDeleteJob(policyJob(JobStatus.failed, cleanupPending: true)),
+      isFalse,
+    );
+    expect(
+      canDeleteJob(policyJob(JobStatus.cancelled, cancellationPending: true)),
+      isFalse,
+    );
+  });
+  test('compute status aliases and fallbacks match web2', () {
+    const waiting = [
+      'PENDING',
+      'QUEUED',
+      'CREATE_PENDING',
+      'WAITING',
+      'WAITING_FOR_CREATE',
+    ];
+    for (final value in [...waiting, ...waiting.map((v) => v.toLowerCase())]) {
+      expect(
+        computeStatusCategory(value, null),
+        ComputeStatusCategory.waiting,
+        reason: value,
+      );
+    }
+    for (final value in ['STARTING', 'CREATING', 'PROVISIONING']) {
+      expect(
+        computeStatusCategory(value, null),
+        ComputeStatusCategory.starting,
+      );
+    }
+    for (final value in ['RUNNING', 'ACTIVE']) {
+      expect(computeStatusCategory(null, value), ComputeStatusCategory.running);
+    }
+    expect(
+      computeStatusCategory('SUCCEEDED', null),
+      ComputeStatusCategory.succeeded,
+    );
+    expect(computeStatusCategory('FAILED', null), ComputeStatusCategory.failed);
+    expect(
+      computeStatusCategory('CANCELLED', null),
+      ComputeStatusCategory.cancelled,
+    );
+    expect(
+      computeStatusCategory('UNKNOWN_CLOUD_STATE', 'running'),
+      ComputeStatusCategory.running,
+    );
+    expect(computeStatusCategory('UNKNOWN', 'ALSO_UNKNOWN'), isNull);
+    expect(computeStatusCategory(null, null), isNull);
+    expect(computeStatusCategory('', ''), isNull);
+    // COMPLETED 不是 web2 的云状态别名。
+    expect(computeStatusCategory('COMPLETED', null), isNull);
   });
   testWidgets(
     'shared watcher GETs immediately and every 15 seconds on healthy SSE',
@@ -129,9 +260,9 @@ void main() {
     },
   );
   testWidgets(
-    'CANCELLED closes SSE but reconciles worker RUNNING and COMPLETED',
+    'CANCELLED closes SSE but reconciles a newer worker RUNNING and COMPLETED',
     (tester) async {
-      final repo = Jobs(),
+      final repo = TimedJobs(),
           events = Events(),
           registry = JobWatchers(repo, events);
       final values = <TrainingJob>[];
@@ -139,12 +270,21 @@ void main() {
       await tester.pump();
       events.emit(JobStatus.cancelled);
       await tester.pump();
-      repo.status = JobStatus.running;
-      await tester.pump(const Duration(seconds: 15));
+      expect(events.streams.single.isClosed, isTrue);
+      expect(
+        values.last.status,
+        JobStatus.cancelled,
+      ); // Equal-time REST disagrees.
+      repo
+        ..status = JobStatus.running
+        ..updated = DateTime.utc(2026, 1, 1, 0, 1);
+      await tester.pump(const Duration(seconds: 5));
       await tester.pump();
       expect(values.last.status, JobStatus.running);
       expect(events.streams.length, 2);
-      repo.status = JobStatus.completed;
+      repo
+        ..status = JobStatus.completed
+        ..updated = DateTime.utc(2026, 1, 1, 0, 2);
       await tester.pump(const Duration(seconds: 15));
       await tester.pump();
       expect(values.last.status, JobStatus.completed);

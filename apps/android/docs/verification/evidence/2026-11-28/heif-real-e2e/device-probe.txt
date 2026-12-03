@@ -1,0 +1,4 @@
+GPS_HEIF PASS gps_tags=8 orientation=1 dimensions=451x461 alpha=false
+GPS_PNG PASS gps_tags=8 orientation=1 dimensions=12x8 alpha=false
+GPS_WEBP PASS gps_tags=8 orientation=1 dimensions=12x8 alpha=false
+ALPHA_HEIF PASS orientation=1 dimensions=512x512 alpha=false corner=#000000

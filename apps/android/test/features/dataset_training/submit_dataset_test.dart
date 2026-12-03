@@ -27,7 +27,9 @@ TrainingJob job([JobStatus status = JobStatus.uploading]) => TrainingJob(
 );
 
 class Jobs implements TrainingJobRepository {
-  int creates = 0, completes = 0, gets = 0, cancels = 0;
+  int creates = 0, completes = 0, gets = 0, datasetGets = 0, cancels = 0;
+  int starts = 0;
+  DatasetStatus datasetStatus = DatasetStatus.uploading;
   JobStatus status = JobStatus.uploading;
   bool createLost = false, completeLost = false;
   @override
@@ -56,13 +58,39 @@ class Jobs implements TrainingJobRepository {
     );
   }
 
+  /// 返回数据集快照；任务观察仍使用独立的 job 快照。
+  Dataset dataset(String project) => Dataset(
+    id: 'j',
+    projectId: project,
+    name: 'scan',
+    status: datasetStatus,
+    imageCount: 2,
+    sizeBytes: 2,
+    createdAt: DateTime.utc(2026),
+    updatedAt: DateTime.utc(2026),
+    job: status == JobStatus.uploading ? null : job(status),
+  );
+
   @override
-  Future<Result<TrainingJob>> complete(String p, String j, int g) async {
+  Future<Result<Dataset>> complete(String p, String j, int g) async {
     completes++;
-    status = JobStatus.queued;
+    datasetStatus = DatasetStatus.ready;
     return completeLost
         ? const Failure(DomainError('network'))
-        : Success(job(status));
+        : Success(dataset(p));
+  }
+
+  @override
+  Future<Result<Dataset>> getDataset(String p, String id, int g) async {
+    datasetGets++;
+    return Success(dataset(p));
+  }
+
+  @override
+  Future<Result<TrainingJob>> startTraining(String id, int g) async {
+    starts++;
+    status = JobStatus.queued;
+    return Success(job(status));
   }
 
   @override
@@ -72,8 +100,8 @@ class Jobs implements TrainingJobRepository {
   }
 
   @override
-  Future<Result<List<TrainingJob>>> list(String p, int g) async =>
-      Success([job(status)]);
+  Future<Result<List<Dataset>>> list(String p, int g) async =>
+      Success([dataset(p)]);
   @override
   Future<Result<TrainingJob>> cancel(String j, int g) async {
     cancels++;
@@ -181,7 +209,7 @@ void main() {
       ) as Success<DatasetTicket>).value;
       expect(
         await use.run(journal.state!, ticket, 1, Cancellation(), () => true),
-        isA<Failure<TrainingJob>>(),
+        isA<Failure<Dataset>>(),
       );
       expect(delays, [1, 2, 4]);
       expect(oss.calls.length, 4);
@@ -213,7 +241,10 @@ void main() {
         () => true,
         onProgress: (n, total) => progress.add(n),
       );
-      expect(result, isA<Success<TrainingJob>>());
+      expect(result, isA<Success>());
+      final completed = (result as Success<Dataset>).value;
+      expect(completed.status, DatasetStatus.ready);
+      expect(completed.job, isNull);
       expect(repo.completes, 1);
       expect(oss.calls.length, 3);
       expect(oss.calls.where((x) => x.endsWith('manifest')).length, 1);
@@ -245,7 +276,7 @@ void main() {
       ) as Success<DatasetTicket>).value;
       expect(
         await use.run(journal.state!, t, 1, Cancellation(), () => true),
-        isA<Failure<TrainingJob>>(),
+        isA<Failure<Dataset>>(),
       );
       expect(repo.completes, 0);
       expect(oss.calls.length, 2);
@@ -277,13 +308,14 @@ void main() {
       Cancellation(),
       () => true,
     );
-    expect(result, isA<Success<TrainingJob>>());
+    expect(result, isA<Success<Dataset>>());
     expect(oss.calls.where((x) => x.endsWith('0001.jpg')).length, 1);
     expect(oss.calls.where((x) => x.endsWith('0002.jpg')).length, 2);
-    expect(repo.gets, 1);
+    expect(repo.datasetGets, 1);
+    expect(repo.gets, 0);
   });
   test(
-    'lost complete response queries QUEUED without repeating POST',
+    'lost complete response reconciles READY without repeating POST',
     () async {
       final repo = Jobs()..completeLost = true, journal = Journal();
       final use = SubmitDataset(repo, Sources(), Storage(), journal);
@@ -295,12 +327,20 @@ void main() {
         1,
         () => true,
       ) as Success<DatasetTicket>).value;
-      expect(
-        await use.run(journal.state!, t, 1, Cancellation(), () => true),
-        isA<Success<TrainingJob>>(),
+      final result = await use.run(
+        journal.state!,
+        t,
+        1,
+        Cancellation(),
+        () => true,
       );
+      expect(result, isA<Success>());
+      final completed = (result as Success<Dataset>).value;
+      expect(completed.status, DatasetStatus.ready);
+      expect(completed.job, isNull);
       expect(repo.completes, 1);
-      expect(repo.gets, 1);
+      expect(repo.datasetGets, 1);
+      expect(repo.gets, 0);
     },
   );
   test(
@@ -338,11 +378,9 @@ void main() {
         Cancellation(),
         () => true,
       );
-      expect(
-        (r as Failure<TrainingJob>).error.code,
-        'dataset_restart_required',
-      );
-      expect(repo.gets, 1);
+      expect((r as Failure<Dataset>).error.code, 'dataset_restart_required');
+      expect(repo.datasetGets, 1);
+      expect(repo.gets, 0);
       expect(repo.creates, 1);
       expect(repo.cancels, 0);
     },

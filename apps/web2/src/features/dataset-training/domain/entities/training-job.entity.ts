@@ -1,3 +1,5 @@
+export type TrainingProvider = 'ALIYUN' | 'AUTODL'
+
 export type JobStatus =
   | 'PENDING'
   | 'UPLOADING'
@@ -10,6 +12,7 @@ export type JobStatus =
 export type TrainingJob = {
   id: string
   projectId: string
+  datasetId?: string
   name: string
   status: JobStatus
   progress: number
@@ -19,6 +22,23 @@ export type TrainingJob = {
   errorMessage: string | null
   createdAt: string
   updatedAt: string
+  computeStatus?: string | null
+  cloudStatus?: string | null
+  computeStatusReason?: string | null
+  cancellationPending?: boolean
+  cleanupPending?: boolean
+}
+
+export type DatasetRow = {
+  id: string
+  projectId: string
+  name: string
+  status: 'UPLOADING' | 'READY'
+  imageCount: number
+  sizeBytes: number
+  createdAt: string
+  updatedAt: string
+  job: TrainingJob | null
 }
 
 export type JobProgressEvent = {
@@ -27,6 +47,12 @@ export type JobProgressEvent = {
   progress: number
   stage: string
   message: string
+  computeStatus?: string | null
+  cloudStatus?: string | null
+  computeStatusReason?: string | null
+  cancellationPending?: boolean
+  cleanupPending?: boolean
+  updatedAt?: string
 }
 
 export type ArchivedImageFile = {
@@ -43,6 +69,7 @@ export type DatasetManifest = {
   files: Array<{
     archivedName: string
     originalName: string
+    sourceRelativePath?: string
     contentType: string
     sizeBytes: number
   }>
@@ -62,7 +89,7 @@ export type PresignedUpload = {
 }
 
 export type DatasetUploadTicket = {
-  jobId: string
+  datasetId: string
   manifestUploadUrl: string
   uploads: PresignedUpload[]
 }

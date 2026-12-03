@@ -6,7 +6,7 @@
 
 **部署配置向导更新（2026-10-26）：** 首次配置使用YAML序列化和字段校验；交互升级逐项读取服务器原值、遮蔽密钥、提示新增项、备份保存，见[配置升级与校验](./BACKEND_DEPLOYMENT_CONFIG.md)。需Python3.8+和PyYAML。
 
-**推荐生产拓扑：** 前端、后端、对象存储、算力容器分机部署；生产环境对象存储使用 **阿里云 OSS**，算力使用 **阿里云 CCI 弹性容器实例**（按需启动）。预生产/自建环境可用 **MinIO + 自建 GPU 服务器** 替代。
+**推荐生产拓扑：** 前端、后端与对象存储分机部署；生产环境使用 **阿里云 OSS**，主 backend 经 ECI Manager 按任务派发到**阿里云 ECI/CCI**或 **AutoDL 私有云弹性部署**，不部署常驻 Worker。各云镜像与资源配置见 [§4.3](#43-训练云默认配置)。
 
 ---
 
@@ -32,12 +32,9 @@ flowchart TB
     MinIO[MinIO_9000]
   end
 
-  subgraph serverD [ServerD_Compute]
-    Worker[GPU_Worker]
-  end
-
   subgraph prodCloud [Production_Cloud]
     AliOSS[Aliyun_OSS]
+    EciManager[ECI_Manager]
     CCI[Aliyun_CCI]
   end
 
@@ -50,10 +47,10 @@ flowchart TB
   API --> Redis
   API -->|"S3 SDK"| MinIO
   API -.->|"生产"| AliOSS
-  Worker -->|"register/jobs"| API
-  Worker -->|"presigned URLs"| MinIO
-  Worker -.->|"生产"| AliOSS
-  CCI -.-> Worker
+  API -->|"consume Redis queue"| Dispatch[TrainingDispatchScheduler]
+  Dispatch -->|"create task"| EciManager
+  EciManager --> CCI
+  CCI -->|"presigned URLs"| AliOSS
 ```
 
 
@@ -64,7 +61,7 @@ flowchart TB
 | **A — 前端** | 静态站点 + 反向代理 | Nginx、`dist/`、`admin/dist/`      | 可叠加 CDN           |
 | **B — 后端** | 业务 API      | Spring Boot JAR、PostgreSQL、Redis | RDS、云 Redis（可选）   |
 | **C — 存储** | 对象存储        | **MinIO**（S3 兼容）                 | **阿里云 OSS**       |
-| **D — 算力** | 训练 Worker   | **Docker GPU 容器**                | **阿里云 CCI**（按需启动） |
+| **算力** | 主 backend scheduler → ECI Manager → CCI one-shot 容器 | 无常驻 Worker | 每个用户训练任务按需创建实例 |
 
 
 > **说明：** PLY/SPZ 模型文件仍存后端服务器 B 本地磁盘（`xjicloud.storage.root`）；图片数据集与训练产出走 OSS（C 或阿里云 OSS）。
@@ -81,8 +78,8 @@ flowchart TB
 | 用户浏览器       | 服务器 C / 阿里云 OSS    | 9000 或 HTTPS     | **浏览器直传**图片（presigned URL） |
 | 服务器 B       | 服务器 C / 阿里云 OSS    | S3 API           | 签发 presigned URL、管理配置      |
 | 服务器 B       | PostgreSQL / Redis | 5432 / 6379      | 元数据与任务队列                   |
-| 服务器 D / CCI | 服务器 B              | 8080 HTTP(S)     | Worker 注册、心跳、领任务           |
-| 服务器 D / CCI | OSS                | HTTPS            | 通过 presigned URL 下载图片、上传模型 |
+| backend scheduler | ECI Manager | HTTP(S) | 消费 Redis 任务并创建 ECI task |
+| CCI one-shot 任务容器 | OSS | HTTPS | 通过 presigned URL 下载图片、上传模型 |
 
 
 
@@ -94,7 +91,7 @@ flowchart TB
 | ------------ | ------------------------------------------------- | ---------------------------------------------------------- |
 | 对象存储         | 服务器 C：MinIO                                       | 阿里云 OSS（不再部署 MinIO）                                        |
 | OSS endpoint | `http://10.0.1.30:9000`，`path-style-access: true` | `https://oss-cn-*.aliyuncs.com`，`path-style-access: false` |
-| 算力           | 服务器 D：常驻 Docker Worker                            | **CCI 弹性容器实例**，有任务时启动                                      |
+| 算力           | ECI Manager mock 或测试 ECI | **CCI 按任务创建 one-shot 容器** |
 | 数据库          | 服务器 B 本机 PostgreSQL                               | 推荐 **RDS PostgreSQL**                                      |
 | 缓存           | 服务器 B 本机 Redis                                    | 可选 **云 Redis**                                             |
 | 前端           | 服务器 A + 域名 + HTTPS                                | 同左，建议 WAF/CDN                                              |
@@ -111,10 +108,10 @@ flowchart TB
 | ----------------- | ----------------------------------------------------------------------------------------------- |
 | OSS / 数据库初始配置     | `sudo ./deploy/deploy-backend.sh configure` 写入 `/etc/xjicloud/application-prod.yml`             |
 | OSS 运行时热更新        | 管理后台 **OSS 对象存储**（写入 `system_config` 表）                                                         |
-| GPU 算力 / Worker   | 手动启动 Docker Worker 或阿里云 CCI，向 `/api/v1/worker/*` 注册；队列深度见管理面板                                   |
-| SSH 终端 / 节点 Agent | 运维直连 SSH；Worker 心跳在管理面板「算力容器」查看                                                                 |
+| GPU 算力 / Worker   | 主 backend scheduler 经 ECI Manager 按任务创建 CCI one-shot 容器 |
+| SSH 终端 / 节点 Agent | 运维直连 SSH；训练计算实例由 ECI Manager 管理 |
 | K8s / Docker 部署   | `[deploy/k8s/scripts/](k8s/scripts/)` 与 `docker-compose`（K8s 用 secrets + configmap，不用 shell 向导） |
-| ECI 自动扩缩          | 不内置；可按队列深度用阿里云 API / 运维脚本手动启停 CCI（见 [§5.6.3](#563-按需启停)）                                        |
+| ECI 容量策略          | 每个训练任务由 ECI Manager 创建并清理实例；平台不额外做队列深度扩缩或常驻 CCI 池 |
 
 
 ---
@@ -133,9 +130,8 @@ flowchart TB
 | Nginx                    | 1.18+                                             | 服务器 A                         |
 | PostgreSQL               | 14+                                               | 服务器 B 或 RDS                   |
 | Redis                    | 7+                                                | 服务器 B 或云 Redis                |
-| Docker                   | 24+                                               | 服务器 D（Worker）；单机 Compose 演示可选 |
+| Docker                   | 24+                                               | 单机 Compose 演示（可选） |
 | MinIO                    | 最新稳定版二进制                                          | 服务器 C（Linux 原生安装）             |
-| NVIDIA Container Toolkit | 最新                                                | 服务器 D（GPU 时）                  |
 
 
 ---
@@ -164,10 +160,10 @@ flowchart TB
 | 方向  | 端口         | 来源              | 说明                       |
 | --- | ---------- | --------------- | ------------------------ |
 | 入站  | 8080       | 服务器 A 内网 IP     | API（勿对公网裸奔，或经 SLB + 白名单） |
-| 入站  | 8080       | 服务器 D / CCI 网段  | Worker 注册与心跳             |
 | 入站  | 5432       | 本机或 RDS 安全组     | PostgreSQL               |
 | 入站  | 6379       | 本机              | Redis                    |
 | 出站  | 9000 或 443 | 服务器 C / 阿里云 OSS | S3 协议                    |
+| 出站  | 8081 或部署端口 | ECI Manager | 任务创建与状态查询 |
 
 
 `**xjicloud.cors.allowed-origins`：** 填服务器 A 的 **前端域名**（如 `https://cloud.example.com`），**不是**后端地址。
@@ -184,13 +180,9 @@ flowchart TB
 
 
 
-### 3.4 服务器 D（GPU Worker，预生产）
+### 3.4 ECI 训练容器
 
-
-| 方向  | 端口         | 来源          | 说明              |
-| --- | ---------- | ----------- | --------------- |
-| 出站  | 8080       | 服务器 B       | 连接后端            |
-| 出站  | 9000 或 443 | 服务器 C / OSS | presigned 下载/上传 |
+CCI 容器由 ECI Manager 按任务创建，不作为服务器 D 上的常驻服务。容器只需出站 HTTPS 访问 OSS presigned URL；训练任务不注册 Worker、不轮询 Redis，也不回调 backend。
 
 
 ---
@@ -225,16 +217,58 @@ cd services/backend && mvn -DskipTests package
 # 产物：services/backend/target/xjicloud-backend-1.0.0.jar
 ```
 
+**数据库前提（数据集与训练解耦版本）：** 启动新 backend 前，目标 PostgreSQL 必须已具备与当前实体一致的完整 schema，包括 `datasets` 表、`dataset_assets.dataset_id` 和 `training_jobs.dataset_id`（唯一约束），以及所有其他现有业务表、字段与约束。旧的 `dataset_assets.job_id` / `training_jobs.input_oss_prefix` 不再是新模型的输入。仅执行下面的历史训练派发迁移不能创建这些结构，也不提供旧数据迁移，不能据此对旧库直接就地升级。旧数据如何处理不在已确认规格范围，须先另行确定方案。
 
+仓库内 `application.yml` 的 prod profile 默认 `ddl-auto: validate`，只校验而不建表或补列；`deploy/config/application-prod.yml.example` 则显式配置 `update`，外部配置可能覆盖默认值，应核对实际生效配置。`update` 也不能作为旧数据迁移或完整 schema 升级的保证。切勿为了满足校验擅自清理现有数据库。
 
-### 4.3 GPU Worker 镜像
+以下 SQL 仅是此前训练派发字段的历史迁移，不能单独用于将旧库升级到数据集解耦版本：
 
 ```bash
-docker build -t xjicloud/gpu-worker:latest services/gpu-worker/
-# 生产：推送到阿里云 ACR，供 CCI 拉取
-# docker tag xjicloud/gpu-worker:latest registry.cn-hangzhou.aliyuncs.com/your-ns/xjicloud-gpu-worker:latest
-# docker push registry.cn-hangzhou.aliyuncs.com/your-ns/xjicloud-gpu-worker:latest
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20260923_01__training_dispatch_fields.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20260923_02__training_dispatch_backoff.sql
 ```
+
+第一项迁移将历史任务的 `dispatch_attempt` 回填为 `0`、将 claim/cancellation 标志初始化为 `false`；第二项添加持久化重试时间。这些操作均不解决新版本的数据集 schema 或旧数据兼容问题。
+
+
+
+#### 4.2.1 PostgreSQL 训练服务商迁移
+
+**部署新版 backend 到 PostgreSQL 前必须执行** [`V20261124_01__training_provider.sql`](../services/backend/db/migration/V20261124_01__training_provider.sql)。它只增加 `training_jobs.provider varchar(32) NOT NULL DEFAULT 'ALIYUN'`；已有任务保持阿里云语义。执行标识复用已有 `client_request_id`，不新增执行 ID 列。不论外部配置是否覆盖 `ddl-auto`，都按此步骤执行，不依赖 Hibernate 自动补列。此脚本不是完整建库或旧数据集迁移方案，目标库必须已符合上面的 schema 前提。
+
+1. **确认目标库与备份。** 在获准的维护窗口，用 `psql` 客户端和有权修改 `training_jobs` 的迁移账号连接目标库。从包含该脚本的发布版仓库根目录执行以下命令；密码由批准的认证方式提供，不写入命令、文档或日志。预期数据库和 schema 与 backend 一致，且已核对可用的升级前备份；否则停止。
+
+   ```bash
+   read -r -p 'PostgreSQL 主机：' PGHOST &&
+   read -r -p 'PostgreSQL 端口 [5432]：' PGPORT &&
+   read -r -p '数据库名：' PGDATABASE &&
+   read -r -p '迁移账号：' PGUSER &&
+   export PGHOST PGPORT="${PGPORT:-5432}" PGDATABASE PGUSER &&
+   : "${PGHOST:?未填写主机}" "${PGDATABASE:?未填写数据库名}" "${PGUSER:?未填写迁移账号}" &&
+   psql -X -v ON_ERROR_STOP=1 -c 'SELECT current_database(), current_schema();' -c '\d training_jobs'
+   ```
+
+2. **执行并核对迁移。** 保持同一终端和目标库，执行：
+
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 -f services/backend/db/migration/V20261124_01__training_provider.sql &&
+   psql -X -v ON_ERROR_STOP=1 -c '\d training_jobs'
+   ```
+
+   预期脚本提交成功，表结构显示 `provider` 为 `character varying(32)`、`not null`，默认值为 `ALIYUN`（可能带类型转换）。若任一命令失败或列定义不符，不得继续发布，也不要删除、重建或清空数据库。
+
+3. **发布并检查。** 迁移通过后，设置 `BACKEND_BASE_URL` 为实际后端访问地址（不带尾部 `/`），以实际部署方式发布新版 backend（分机见 [§5.2](#52-服务器-b--后端)，Kubernetes 见 [§12](#12-kubernetes-部署k3s--ack)）。部署后执行 `curl -fsS "${BACKEND_BASE_URL:?请先设置后端访问地址}/actuator/health"`，预期健康状态为 `UP`，启动日志无 schema 校验错误。未授权真云操作时，不提交训练验证迁移。
+
+### 4.3 训练云默认配置
+
+backend 从 classpath 的 `training-cloud-defaults.yml` 加载两家云的资源默认值，文件位于 `services/backend/src/main/resources/`。分机部署可在 `/etc/xjicloud/application-prod.yml` 顶层手工添加 `training.clouds` 下对应字段并重启 backend；现有向导不会提示填写这些字段。模板路径和字段语义见 [AGENT_CONTEXT §4](AGENT_CONTEXT.md#4-训练流水线图片--模型)。部署仓库不创建、构建或推送训练镜像。
+
+- **阿里云：** 使用已上传的 3DGS 镜像，仍由 `xjicloud.eci-manager.training-image` 指定。实例规格和可选镜像缓存 ID 属于 `training.clouds.aliyun`。
+- **AutoDL：** 使用已有私有训练镜像，在 `training.clouds.autodl` 填入实际 `image-uuid`、GPU 型号与数量、CUDA 版本、CPU/内存/价格范围等有效资源参数。ECI Manager 配置 `eci.autodl.base-url`（环境变量 `ECI_AUTODL_BASE_URL`），通过运行时凭据接口为 `AUTODL` 保存凭据。操作见 [ECI Manager API 文档](../eci-manager/docs/API文档.md)；不要把实际凭据或私有服务地址写入仓库或验收输出。未配置有效资源时，选 AutoDL 的任务会保持排队并报告原因，不会改投阿里云。
+
+独立 ECI 标准档任务样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)；产品训练仍经用户上传、Redis 和主 backend `TrainingDispatchScheduler` 派发。
+
+backend 在生产 YAML 中同时配置可访问的 `xjicloud.eci-manager.base-url` 和服务间 HTTP 鉴权值 `xjicloud.eci-manager.api-key`。此 API key 用于 `X-Api-Key`，不是阿里云 AccessKey，必须与 ECI Manager `ECI_API_KEY` 一致并存放在受保护的生产 YAML 中；旧环境文件的手工迁移见 §5.6.1。阿里云 ECI/OSS AK/SK 继续由主 backend 云钥列表管理，选用后经现有 `/runtime-credentials` 接口推送给 ECI Manager；不要把 AK/SK 注入训练容器。
 
 ---
 
@@ -250,7 +284,6 @@ docker build -t xjicloud/gpu-worker:latest services/gpu-worker/
 | A 前端    | —           | `https://cloud.example.com`          |
 | B 后端    | `10.0.1.20` | `api-internal.example.com`（可选内网 DNS） |
 | C MinIO | `10.0.1.30` | —                                    |
-| D GPU   | `10.0.1.40` | —                                    |
 
 
 ---
@@ -552,6 +585,8 @@ xjicloud:
 
 #### 一键部署
 
+目标库为 PostgreSQL 时，必须先完成 [§4.2.1 训练服务商迁移](#421-postgresql-训练服务商迁移)，再运行发布命令。
+
 ```bash
 chmod +x deploy/deploy-backend.sh
 sudo ./deploy/deploy-backend.sh
@@ -645,21 +680,9 @@ DEV_API_PROXY_TARGET=http://your-backend-host
 
 
 
-### 5.4 服务器 D — GPU Worker（预生产）
+### 5.4 训练计算
 
-```bash
-# 在服务器 D 上，已安装 Docker + NVIDIA Container Toolkit（可选）
-docker run -d --name xjicloud-worker --restart unless-stopped \
-  --gpus all \
-  -e XJICLOUD_BACKEND_URL=http://10.0.1.20:8080 \
-  -e WORKER_SECRET='与后端 xjicloud.worker.shared-secret 一致' \
-  -e WORKER_NAME=gpu-worker-1 \
-  xjicloud/gpu-worker:latest
-```
-
-Worker 通过后端下发的 **presigned URL** 访问 OSS，通常**无需**在 Worker 上单独配置 OSS 凭证（除非改为直连 SDK）。
-
-启动流程：等待 B `/actuator/health` → 注册 → 心跳 → 长轮询领任务 → mock 训练 → 回传模型。
+当前不部署服务器 D 常驻 Worker。backend 从 Redis 消费训练任务，调用 ECI Manager 在所选云创建一次性训练资源；旧 `services/gpu-worker/` 仅保留源码，活动 Compose、Kustomize 与部署脚本均不构建或启动它。
 
 ---
 
@@ -678,14 +701,16 @@ xjicloud:
     access-key: RAM 子账号 AccessKey
     secret-key: RAM 子账号 SecretKey
     path-style-access: false
-    presign-expiration-minutes: 120
+    presign-expiration-minutes: 1440
 ```
 
 **控制台基础配置：**
 
 1. 创建 Bucket（建议私有读写），地域与 `endpoint` 一致（如华东 2 上海）
-2. RAM 用户授予该 Bucket 的读写权限（`AliyunOSSFullAccess` 或自定义最小权限：`oss:ListObjects`、`oss:GetObject`、`oss:PutObject`）
+2. RAM 用户授予该 Bucket 的读写权限（`AliyunOSSFullAccess` 或自定义最小权限：`oss:ListObjects`、`oss:GetObject`、`oss:PutObject`、`oss:DeleteObject`）
 3. 服务器 B 安全组允许 **出站 443** 访问 `*.aliyuncs.com`
+
+取消上传、删除数据集或项目需要后端 RAM 身份具备 `oss:ListObjects` 与 `oss:DeleteObject`；缺少权限时删除失败且数据库记录保留。删除先清理现存对象；在途预签名 PUT 可能随后写入残留。
 
 **验证服务端连通：** 管理面板 → OSS 配置 → **测试连接**（成功表示后端 Java SDK 可访问 OSS）。
 
@@ -818,7 +843,9 @@ curl -i -X OPTIONS "http://114.55.113.49/api/v1/projects" \
 2. 上述 **3a OSS CORS 预检** 成功
 3. 用户前端打开项目 → **数据上传** → 选择图片文件夹 → **开始上传并训练**
 4. 浏览器 Network 中 presigned **PUT** 返回 `200`（非 CORS / `net::ERR_FAILED`）
-5. 任务进入 **排队中**，Worker 消费后 SSE 显示进度，完成后可下载 `model.ply`
+5. 任务进入 **排队中**，backend scheduler 派发到 ECI，SSE 显示状态，完成后可下载 `model.ply`
+
+当前真云训练路径仅有 JPG/JPEG 格式验证证据；PNG/WebP 虽被前端筛选器接受，仍是待确认项。
 
 ---
 
@@ -826,65 +853,61 @@ curl -i -X OPTIONS "http://114.55.113.49/api/v1/projects" \
 
 ### 5.6 生产环境 — 阿里云 CCI 弹性容器实例
 
-预生产服务器 D 的 Docker Worker，在生产替换为 **CCI**：有训练任务时启动实例，空闲时可停止以节省成本。
+用户上传完成后还需选择云服务并显式开始训练，主 backend 才将任务写入 Redis。选阿里云时，`TrainingDispatchScheduler` 消费队列并调用 ECI Manager 创建 CCI one-shot 容器；AutoDL 的配置见 [§4.3](#43-训练云默认配置)。调度责任保留在主 backend。
 
-#### 5.6.1 准备镜像（ACR）
+#### 5.6.1 配置已上传的训练镜像
 
-```bash
-# 构建机
-docker build -t xjicloud/gpu-worker:latest services/gpu-worker/
-docker tag xjicloud/gpu-worker:latest \
-  registry.cn-hangzhou.aliyuncs.com/YOUR_NAMESPACE/xjicloud-gpu-worker:latest
-docker push registry.cn-hangzhou.aliyuncs.com/YOUR_NAMESPACE/xjicloud-gpu-worker:latest
+在 backend 生产配置 `/etc/xjicloud/application-prod.yml` 中填写实际值，引用已经上传且可由 ECI 拉取的 3DGS 镜像。主部署仅使用 YAML，systemd 不再加载旧 backend 环境文件；不要填写 `${...}` 环境变量占位符。下例镜像地址需替换，未启用训练时 `api-key`、`training-image` 可保留空字符串：
+
+```yaml
+xjicloud:
+  eci-manager:
+    base-url: http://127.0.0.1:8081
+    api-key: ""
+    training-image: registry.example.com/your-project/3dgs:1.0.0
 ```
 
+将 `base-url` 指向 backend 可访问的 ECI Manager 根地址（不带 `/api/v1`）；`api-key` 必须与 ECI Manager 的 `ECI_API_KEY` 相同，并存放在受保护的生产 YAML 中。未配置 API key 或训练镜像时，任务会保持 `QUEUED` 并等待配置后重试。
 
+旧 backend 环境文件需要手工迁移，向导不会读取其中的值：
 
-#### 5.6.2 创建 CCI 实例（控制台要点）
+1. 在服务器 B 执行 `sudoedit /etc/xjicloud/application-prod.yml`，在现有 `xjicloud` 映射下补充上述 `eci-manager` 块，不要重复创建 `xjicloud` 键。预期看到三个 YAML 字段。
+2. 从旧环境文件逐项复制实际值：`XJICLOUD_ECI_MANAGER_BASE_URL` → `xjicloud.eci-manager.base-url`、`XJICLOUD_ECI_MANAGER_API_KEY` → `xjicloud.eci-manager.api-key`、`XJICLOUD_ECI_MANAGER_TRAINING_IMAGE` → `xjicloud.eci-manager.training-image`。按 YAML 字符串语法填写，不复制 `export`、变量名或 `${...}`；预期 API key 与 ECI Manager 一致，镜像为已有可拉取地址。
+3. 继续将旧 `backend.env` 中其余所有业务配置（如数据库、Redis、JWT、短信等）迁入同一生产 YAML，确认没有遗漏；主部署不会再读取旧 env。以下命令均在仓库根目录执行；若 `deploy/config/deploy.conf` 设置了非默认 `CONFIG_DIR`，将本节所有 `/etc/xjicloud` 路径同步替换为该目录。
+4. 从刚编辑的已安装 YAML 导入并逐项审阅，生成仓库内待发布的 YAML：
 
+   ```bash
+   sudo python3 deploy/backend_config.py configure --source /etc/xjicloud/application-prod.yml --output deploy/config/application-prod.yml
+   sudo python3 deploy/backend_config.py validate --source deploy/config/application-prod.yml
+   ```
 
-| 配置项  | 建议值                                |
-| ---- | ---------------------------------- |
-| 镜像   | ACR 中 `xjicloud-gpu-worker:latest` |
-| 规格   | 按 GPU 需求选择（如 GPU 计算型）              |
-| 网络   | 与**服务器 B 同一 VPC**，分配私网 IP          |
-| 重启策略 | 按需；任务结束后可手动/脚本停止实例                 |
+   预期已有值被保留、API key 被遮罩，最后显示“生产YAML格式、类型与字段约束校验通过”。生成文件为待发布的仓库 YAML，向导不会替换已安装配置；最初 `sudoedit` 编辑的文件保留原权限。此处不使用 `deploy-backend.sh configure`，因为它不会从已安装配置导入。
+5. 确认旧 env 的全部业务值已迁移且上述校验通过后，再将旧文件改名为受保护的备份：
 
+   ```bash
+   sudo chmod 600 /etc/xjicloud/backend.env
+   sudo mv -n /etc/xjicloud/backend.env /etc/xjicloud/backend.env.pre-yaml.bak
+   sudo test ! -e /etc/xjicloud/backend.env
+   ```
 
-**环境变量（必填）：**
+   预期最后一条命令退出码为 `0`，旧文件已移至备份路径；若备份名已存在，先选择未使用的备份名再改名，不覆盖原备份。主部署会拒绝仍存在的非空 `backend.env`。
+6. 在计划发布时，显式安装已校验的仓库 YAML：
 
+   ```bash
+   sudo ./deploy/deploy-backend.sh upgrade --non-interactive --update-config
+   ```
 
-| 变量                     | 示例                      | 说明             |
-| ---------------------- | ----------------------- | -------------- |
-| `XJICLOUD_BACKEND_URL` | `http://10.0.1.20:8080` | 后端**内网**地址（推荐） |
-| `WORKER_SECRET`        | 与后端一致                   | Worker 注册密钥    |
-| `WORKER_NAME`          | `cci-worker-01`         | 管理面板中显示的名称     |
+   预期部署脚本备份旧配置，并通过 `install -m 0640 -o root -g "$SERVICE_USER"` 安装新 YAML，使服务用户可读；发布前不会用向导生成的文件替换已安装配置。
 
+本地开发启动仍按原流程加载 `deploy/config/backend.env.local`，本次生产 YAML 迁移不改变该流程。
 
-> Worker 使用后端 API 返回的 presigned URL 读写 OSS，**生产一般无需**在 CCI 中配置 OSS AccessKey。
+ECI Manager 使用 `storage.mode=keys` 为输入 GET 和输出 PUT 签发 OSS URL。真云配置 `ECI_OSS_PRESIGN_EXPIRATION_MINUTES` 必须至少为 `1440` 分钟，以覆盖最长 `21600` 秒运行时间及余量；使用与 OSS 同地域的内网 endpoint。不要将 OSS AK/SK 注入训练容器。
 
+backend 提交的命令为 `/opt/3dgs/docker/entrypoint.sh` + `shell` + base64 bootstrap，资源为 16 CPU、60 GiB、1 GPU、`gn7i-c16g1.4xlarge`、共享内存 `8Gi`、最长运行 `21600` 秒。bootstrap 源文件 `eci-manager/scripts/3dgs-bootstrap.py` 的修改须同步 backend classpath snapshot `services/backend/src/main/resources/3dgs-bootstrap.py`，并保持测试中的字节一致性校验。
 
+现有独立 ECI 标准档任务提交样例见 [`eci-manager/scripts/submit-3dgs-standard.sh`](../eci-manager/scripts/submit-3dgs-standard.sh)；产品训练仍由 backend scheduler 按任务派发。
 
-#### 5.6.3 按需启停
-
-
-| 场景                | 操作                                                                      |
-| ----------------- | ----------------------------------------------------------------------- |
-| 有训练任务、队列积压        | 启动 1~N 个 CCI 实例                                                         |
-| 队列清空、无 RUNNING 任务 | 停止 CCI 实例                                                               |
-| 自动扩缩（进阶）          | 可通过阿里云函数计算 / 运维脚本监听 Admin 面板队列深度或 Redis `LLEN xjicloud:jobs` 触发 CCI API |
-
-
-**安全组：** CCI 所在安全组需 **出站** 访问 B:8080；B 的安全组需 **入站** 允许 CCI 网段访问 8080。
-
-#### 5.6.4 使用 CLI 启动示例（可选）
-
-```bash
-# 需安装 aliyun CLI 并配置凭证；参数以当前 CCI API 文档为准
-# aliyun cci CreateContainerGroup --ContainerGroupName xjicloud-worker-1 ...
-```
-
-具体 API 字段随阿里云产品更新，请以 [容器计算服务 CCI 文档](https://help.aliyun.com/product/97658.html) 为准。
+网络上，backend 访问 ECI Manager；训练容器出站 HTTPS 访问 OSS。活动部署不启动常驻 Worker 或第二个队列消费者。
 
 ---
 
@@ -899,8 +922,8 @@ docker push registry.cn-hangzhou.aliyuncs.com/YOUR_NAMESPACE/xjicloud-gpu-worker
 | CORS          | 服务器 B `application-prod.yml` | 含 `https://cloud.example.com`                |
 | OSS CORS      | MinIO / 阿里云 Bucket           | 允许前端域名 PUT/GET                               |
 | OSS endpoint  | 服务器 B                        | 预生产：`http://C:9000`；生产：阿里云 OSS HTTPS         |
-| Worker 密钥     | B 与 D/CCI                    | `worker.shared-secret` = `WORKER_SECRET`     |
-| Worker 可达后端   | D/CCI → B                    | `curl http://10.0.1.20:8080/actuator/health` |
+| ECI 训练镜像 | backend 生产 YAML | `xjicloud.eci-manager.training-image` 指向已上传 3DGS 镜像 |
+| ECI OSS presign | ECI Manager | `ECI_OSS_PRESIGN_EXPIRATION_MINUTES >= 1440` |
 | SSE           | 服务器 A Nginx                  | `proxy_buffering off`                        |
 | 浏览器直传         | 用户 → OSS                     | 开发者工具 Network 中 PUT 指向 C 或 `*.aliyuncs.com`  |
 
@@ -911,7 +934,7 @@ docker push registry.cn-hangzhou.aliyuncs.com/YOUR_NAMESPACE/xjicloud-gpu-worker
 
 ## 7. 单机 / 开发环境（可选）
 
-本地或单机演示仍可使用 Docker Compose（Redis + MinIO + Backend + Worker 同机）：
+本地或单机演示可使用 Docker Compose（Redis + MinIO + Backend；不启动训练 Worker）：
 
 ```bash
 cd deploy && docker compose up -d --build
@@ -971,7 +994,7 @@ sudo systemctl restart xjicloud-backend
 
 > **注意：** `spring.datasource.username/password` 是**数据库连接**凭证，不是管理面板登录账号。
 
-- 可在面板中修改 OSS 配置（生产切到阿里云 OSS 时尤其方便），支持连接测试、Worker 与任务监控；首次参数来自安装向导，此后可在本页热更新
+- 可在面板中修改 OSS 配置（生产切到阿里云 OSS 时尤其方便），支持连接测试与训练任务监控；首次参数来自安装向导，此后可在本页热更新
 
 ---
 
@@ -981,11 +1004,11 @@ sudo systemctl restart xjicloud-backend
 
 - [ ] 用户通过 **服务器 A 域名** 注册/登录
 - [ ] 图片文件夹上传：浏览器直传 **MinIO/OSS** 成功（Network 可见 PUT）
-- [ ] 训练任务入队；**服务器 D 或 CCI** 上 Worker 在管理面板显示 ONLINE
-- [ ] SSE 训练进度正常刷新
+- [ ] ECI 训练任务经主 backend scheduler 派发并完成
+- [ ] SSE 收到 `QUEUED`、`RUNNING` 和终态粗状态更新
 - [ ] 完成后可下载 `model.ply`
 - [ ] PLY/SPZ 模型上传与 Spark 查看器正常（文件在 **服务器 B** 本地盘）
-- [ ] 生产：OSS 为阿里云、CCI 可按需启动并完成一次完整训练
+- [ ] 生产：OSS 为阿里云，ECI Manager 能按任务创建 CCI 并完成一次完整训练
 - [ ] 管理后台 **OSS 对象存储** 可保存配置并测试连接成功
 - [ ] **阿里云 OSS：** Bucket 跨域 CORS 已允许前端 Origin；`curl` OSS OPTIONS 预检通过（见 [§5.5.4](#554-步骤-3验证在用户-pc或浏览器所在机器上执行)）
 - [ ] 图片数据集可浏览器直传 OSS（PUT 200），任务可入队并完成训练
@@ -1004,9 +1027,8 @@ sudo systemctl restart xjicloud-backend
 | CORS 错误（调 `/api/` 失败）      | B 未配置前端 Origin                                  | 修改 `xjicloud.cors.allowed-origins`（见 [§5.5.3](#553-步骤-2在后端-b-配置-api-cors与-oss-bucket-cors-无关)） |
 | OSS PUT 失败 / 前端「网络错误」      | **预生产 MinIO：** 全局 CORS 填错；防火墙只放了 A/B、未放用户 PC 网段 | 见 [§5.1.5](#515-cors社区版-minio仅全局-cors)                                                         |
 | OSS PUT 失败 / 浏览器 CORS（阿里云） | **生产 OSS：** Bucket 未配置跨域；Origin 与地址栏不一致         | 见 [§5.5.1](#551-为什么-oss-测试成功但前端上传仍报-cors--网络错误)～[§5.5.4](#554-步骤-3验证在用户-pc或浏览器所在机器上执行)         |
-| 任务一直 QUEUED                | Worker/CCI 未运行                                  | 启动 D 或 CCI；检查 `WORKER_SECRET`                                                                  |
-| Worker OFFLINE             | 心跳超时                                            | B 防火墙；`XJICLOUD_BACKEND_URL` 是否用内网地址                                                           |
-| CCI 无法注册                   | VPC 不通或 URL 错误                                  | CCI 与 B 同 VPC；健康检查 `/actuator/health`                                                          |
+| ECI 任务未启动 | backend 未配置已有训练镜像，或 ECI Manager 无法创建实例 | 核对生产 YAML 的 `xjicloud.eci-manager.training-image`、ECI Manager 日志与云侧实例状态 |
+| CCI 无法下载/上传对象 | presigned URL 网络不可达或过期 | 检查 CCI 到 OSS 的 HTTPS 出站和 ECI 任务日志 |
 | SSE 无进度                    | Nginx 缓冲                                        | A 上 `proxy_buffering off`                                                                      |
 | 生产 OSS 失败（管理端测试）           | RAM 权限 / endpoint 地域 / 密钥错误                     | 管理面板测试连接；核对 `path-style-access: false`；密钥须完整明文保存                                               |
 | 管理面板 401                   | yml 改密未同步到 `admin_users`                        | 见 [§8.1](#81-管理员账号与-yml-的关系)                                                                   |
@@ -1028,7 +1050,7 @@ sudo systemctl restart xjicloud-backend
 | `[deploy/config/README.md](config/README.md)`                                       | 后端配置说明                    |
 | `[deploy/docker-compose.yml](docker-compose.yml)`                                   | 单机/开发 Compose             |
 | `[deploy/env.example](env.example)`                                                 | Compose 环境变量              |
-| `[gpu-worker/Dockerfile](../services/gpu-worker/Dockerfile)`                        | Worker 镜像（预生产 D / 生产 CCI） |
+| `[services/gpu-worker/](../services/gpu-worker/)`                                  | 旧 Worker 源码留存；活动部署不构建或启动 |
 | `[AGENT_CONTEXT.md](../AGENT_CONTEXT.md)`                                           | Agent 项目上下文               |
 | `[deploy/k8s/README.md](k8s/README.md)`                                             | **K3s/K8s** 本地三节点与 ACK 上云 |
 
@@ -1039,10 +1061,12 @@ sudo systemctl restart xjicloud-backend
 
 ## 12. Kubernetes 部署（K3s / ACK）
 
+目标库为 PostgreSQL 时，发布新版 backend 工作负载前先完成 [§4.2.1 训练服务商迁移](#421-postgresql-训练服务商迁移)。
+
 本地 3 VM（192.168.203.133/134/135）可用 K3s 验证完整流水线，清单与脚本见 **[deploy/k8s/README.md](k8s/README.md)**。
 
 ```bash
-# 133 本机：安装 K3s（推荐 --docker）、构建镜像、部署
+# 133 本机：安装 K3s（推荐 --docker）、构建 backend/frontend 镜像、部署
 sudo ./deploy/k8s/scripts/install-k3s-server.sh
 sudo ./deploy/k8s/scripts/build-and-import-images.sh
 cp deploy/k8s/secrets.example.yaml deploy/k8s/secrets.yaml
@@ -1050,4 +1074,4 @@ sudo ./deploy/k8s/scripts/deploy-local.sh
 sudo ./deploy/k8s/scripts/validate-local.sh
 ```
 
-134/135 加入 Agent 后执行 `label-nodes.sh`；生产 ACK 使用 `deploy/k8s/overlays/aliyun/`，GPU 算力见 `overlays/aliyun/CCI.md`。
+134/135 加入 Agent 后执行 `label-nodes.sh`；生产 ACK 使用 `deploy/k8s/overlays/aliyun/`，ECI 镜像配置与运行参数见 `overlays/aliyun/CCI.md`。

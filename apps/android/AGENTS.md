@@ -13,6 +13,6 @@
 - 不臆造 refresh token、图片 URL 补签、用户训练重试、云端全局模型列表等接口。
 - 浅色壳、强调色 `#3d6b8a`、暗工具浮层；设计要求暗 3D 画布，但固定 SDK 0.2.2 没有背景配置，实际白画布为明确偏差，禁止声称暗画布通过或修改 vendor 掩盖。Phone/Pad 都保留四底栏入口和中央上传，禁止新增占位按钮。
 - Android 渲染发布仅 arm64；模拟器测试必须明确标注渲染未覆盖，禁止用 mock 冒充 SDK 测试。
-- 每阶段实际运行 `flutter analyze`、`flutter test`、`flutter build apk --debug --target-platform android-arm64`；本地插件另跑 Kotlin/仪器测试。UI 必须走用户操作路径或明确记录未做设备 E2E。
+- 每阶段实际运行 `bash scripts/run-android.sh flutter analyze`、`bash scripts/run-android.sh flutter test`、`bash scripts/run-android.sh flutter build apk --debug --target-platform android-arm64`；本地插件用同一入口运行 `bash scripts/run-android.sh gradle :app:testDebugUnitTest -Ptarget-platform=android-x64`。该入口使用 JDK 21、2 GiB Gradle heap 和 2 个 worker，结束后停止 daemon；不要 source 根 `.tools/env.sh` 跑 Android 构建。UI 必须走用户操作路径或明确记录未做设备 E2E。
 - Flutter 工程创建时提交 `pubspec.lock`；忽略 `.dart_tool/`、`build/`、`local.properties`、签名文件。不得把机器绝对路径写入工程配置。
 - 完成前 review 本次 diff 的正确性、鉴权、恢复/取消竞争、资源释放、DDD 与测试。回复必须带 `## 验证`、`## Code Review`，High/Critical 先修。

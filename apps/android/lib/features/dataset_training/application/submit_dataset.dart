@@ -84,7 +84,7 @@ final class SubmitDataset {
         : const Failure(DomainError('dataset_create_uncertain'));
   }
 
-  Future<Result<TrainingJob>> run(
+  Future<Result<Dataset>> run(
     DatasetCheckpoint initial,
     DatasetTicket ticket,
     int generation,
@@ -200,16 +200,26 @@ final class SubmitDataset {
       generation,
     );
     if (!active()) return const Failure(DomainError('cancelled'));
-    if (completed is Failure<TrainingJob>) {
+    if (completed is Failure<Dataset>) {
       // A rejected/unknown response can follow a committed complete. Never retry blindly.
-      final actual = await repository.get(state.jobId!, generation);
+      final actual = await repository.getDataset(
+        state.projectId,
+        state.jobId!,
+        generation,
+      );
       if (!active()) return const Failure(DomainError('cancelled'));
-      if (actual is Success<TrainingJob> &&
-          actual.value.status != JobStatus.uploading) {
+      if (actual is Success<Dataset> &&
+          actual.value.status == DatasetStatus.ready) {
         completed = actual;
       } else {
         return const Failure(DomainError('completion_uncertain'));
       }
+    }
+    if (completed is! Success<Dataset> ||
+        completed.value.status != DatasetStatus.ready ||
+        completed.value.id != state.jobId ||
+        completed.value.projectId != state.projectId) {
+      return const Failure(DomainError('completion_uncertain'));
     }
     final persisted = await save(
       state.copy(phase: DatasetUploadPhase.completed),

@@ -18,6 +18,24 @@ String jobStatusText(AppLocalizations l, JobStatus status) => switch (status) {
   JobStatus.cancelled => l.jobCancelled,
 };
 
+/// 云状态文案：只翻译已识别的类别，未知值不猜测。
+String computeStatusText(AppLocalizations l, ComputeStatusCategory category) =>
+    switch (category) {
+      ComputeStatusCategory.waiting => l.jobComputeWaiting,
+      ComputeStatusCategory.starting => l.jobComputeStarting,
+      ComputeStatusCategory.running => l.jobComputeRunning,
+      ComputeStatusCategory.succeeded => l.jobComputeSucceeded,
+      ComputeStatusCategory.failed => l.jobComputeFailed,
+      ComputeStatusCategory.cancelled => l.jobComputeCancelled,
+    };
+
+/// 单个任务的云状态行；未知、空或缺失时不显示。
+Widget? computeStatusLabel(AppLocalizations l, TrainingJob job) =>
+    switch (computeStatusCategory(job.computeStatus, job.cloudStatus)) {
+      final category? => Text(computeStatusText(l, category)),
+      null => null,
+    };
+
 Future<bool> confirmTrainingAction(
   BuildContext context,
   String title,
@@ -128,6 +146,7 @@ class _TrainingJobPanelState extends State<TrainingJobPanel> {
     listenable: widget.controller,
     builder: (context, _) {
       final l = AppLocalizations.of(context), c = widget.controller;
+      final rows = c.datasetsFor(widget.projectId);
       final jobs = c.jobsFor(widget.projectId);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -149,11 +168,11 @@ class _TrainingJobPanelState extends State<TrainingJobPanel> {
             Text(errorText(l, error)),
           if (c.error case final error?)
             Semantics(liveRegion: true, child: Text(errorText(l, error))),
-          if (jobs.isEmpty &&
+          if (rows.isEmpty &&
               !c.loading(widget.projectId) &&
               c.listError(widget.projectId) == null)
             Text(l.noTrainingJobs),
-          for (final job in widget.summary ? jobs.take(3) : jobs)
+          for (final row in widget.summary ? rows.take(3) : rows)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -161,94 +180,150 @@ class _TrainingJobPanelState extends State<TrainingJobPanel> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      job.name,
+                      row.name,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    SelectableText('${l.jobId}: ${job.id}'),
+                    SelectableText('${l.datasetLabel}: ${row.id}'),
+                    Text('${row.imageCount} · ${row.sizeBytes} B'),
                     Text(
                       DateFormat.yMMMd(l.localeName)
                           .add_Hm()
-                          .format(job.createdAt.toLocal()),
+                          .format(row.createdAt.toLocal()),
                     ),
-                    Text(jobStatusText(l, job.status)),
-                    LinearProgressIndicator(
-                      value: job.progress / 100,
-                      semanticsLabel: jobStatusText(l, job.status),
-                      semanticsValue: '${job.progress}%',
-                    ),
-                    Text('${job.progress}%'),
-                    if (job.stage.isNotEmpty) Text(job.stage),
-                    if (job.message.isNotEmpty) Text(job.message),
-                    if (job.errorMessage case final message?)
-                      SelectableText(message),
-                    if (job.status == JobStatus.cancelled)
-                      Text(l.jobCancelMessage),
-                    if (!widget.summary)
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        children: [
-                          if (canCancelJob(job.status))
-                            TextButton(
-                              onPressed: c.mutating(job.id)
-                                  ? null
-                                  : () async {
-                                      final g = c.userGeneration;
-                                      if (await confirmTrainingAction(
-                                            context,
-                                            l.jobCancel,
-                                            l.jobCancelMessage,
-                                          ) &&
-                                          g == c.userGeneration) {
-                                        await c.cancelJob(job);
-                                      }
-                                    },
-                              child: Text(l.jobCancel),
-                            ),
-                          if (canDeleteJob(job.status))
-                            TextButton(
-                              onPressed: c.mutating(job.id)
-                                  ? null
-                                  : () async {
-                                      final g = c.userGeneration;
-                                      if (await confirmTrainingAction(
-                                            context,
-                                            l.jobDelete,
-                                            l.jobDeleteMessage,
-                                          ) &&
-                                          g == c.userGeneration) {
-                                        await c.deleteJob(job);
-                                      }
-                                    },
-                              child: Text(l.jobDelete),
-                            ),
-                          if (job.status == JobStatus.completed &&
-                              c.outputs != null)
-                            OutlinedButton(
-                              onPressed: c.downloading(job.id)
-                                  ? () => c.cancelDownload(job.id)
-                                  : () => c.downloadOutput(job),
-                              child: Text(
-                                c.downloading(job.id)
-                                    ? l.cancelDownload
-                                    : l.outputDownload,
-                              ),
-                            ),
-                        ],
-                      ),
-                    if (c.downloading(job.id))
-                      Text('${c.outputBytes[job.id] ?? 0} B'),
-                    if (c.outputFor(job.id) case final output?) ...[
-                      if (widget.onViewOutput != null)
-                        OutlinedButton(
-                          onPressed: () => widget.onViewOutput!(output),
-                          child: Text(l.viewerOutput),
-                        ),
-                      if (widget.onViewOutput != null) Text(l.viewerOutputNote),
+                    if (row.job == null) ...[
                       Text(
-                        '${l.outputDownloaded}: ${output.fileName} (${output.sizeBytes} B)',
+                        row.status == DatasetStatus.ready
+                            ? l.datasetReady
+                            : l.jobUploading,
                       ),
+                      if (!widget.summary && row.status == DatasetStatus.ready)
+                        TextButton(
+                          onPressed: c.mutating(row.id)
+                              ? null
+                              : () => c.startDataset(row),
+                          child: Text(l.startTraining),
+                        ),
+                      if (!widget.summary)
+                        TextButton(
+                          onPressed: c.mutating(row.id)
+                              ? null
+                              : () async {
+                                  final g = c.userGeneration;
+                                  if (await confirmTrainingAction(
+                                        context,
+                                        l.jobDelete,
+                                        l.jobDeleteMessage,
+                                      ) &&
+                                      g == c.userGeneration) {
+                                    await c.deleteDataset(row);
+                                  }
+                                },
+                          child: Text(l.jobDelete),
+                        ),
                     ],
+                    if (row.job != null)
+                      for (final job in jobs.where(
+                        (job) => job.id == row.job!.id,
+                      )) ...[
+                        Text(
+                          job.cancellationPending
+                              ? l.jobCancellationAccepted
+                              : jobStatusText(l, job.status),
+                        ),
+                        ?computeStatusLabel(l, job),
+                        if (job.cancellationPending)
+                          Text(l.jobCancellationPending),
+                        if (isCleanupPending(job)) Text(l.jobCleanupPending),
+                        if (job.computeStatusReason case final reason?
+                            when reason.isNotEmpty)
+                          Text(l.jobComputeReason(reason)),
+                        LinearProgressIndicator(
+                          value: job.progress / 100,
+                          semanticsLabel: jobStatusText(l, job.status),
+                          semanticsValue: '${job.progress}%',
+                        ),
+                        Text('${job.progress}%'),
+                        if (job.stage.isNotEmpty) Text(job.stage),
+                        if (job.message.isNotEmpty) Text(job.message),
+                        if (job.errorMessage case final message?)
+                          SelectableText(message),
+                        if (job.status == JobStatus.cancelled)
+                          Text(l.jobCancelMessage),
+                        if (!widget.summary)
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 8,
+                            children: [
+                              if (canCancelJob(job))
+                                TextButton(
+                                  onPressed: c.mutating(job.id)
+                                      ? null
+                                      : () async {
+                                          final g = c.userGeneration;
+                                          if (await confirmTrainingAction(
+                                                context,
+                                                l.jobCancel,
+                                                l.jobCancelMessage,
+                                              ) &&
+                                              g == c.userGeneration) {
+                                            await c.cancelJob(job);
+                                          }
+                                        },
+                                  child: Text(l.jobCancel),
+                                ),
+                              if (canDeleteJob(job))
+                                TextButton(
+                                  onPressed: c.mutating(row.id)
+                                      ? null
+                                      : () => c.startDataset(row),
+                                  child: Text(l.startTraining),
+                                ),
+                              if (canDeleteJob(job))
+                                TextButton(
+                                  onPressed: c.mutating(job.id)
+                                      ? null
+                                      : () async {
+                                          final g = c.userGeneration;
+                                          if (await confirmTrainingAction(
+                                                context,
+                                                l.jobDelete,
+                                                l.jobDeleteMessage,
+                                              ) &&
+                                              g == c.userGeneration) {
+                                            await c.deleteJob(job);
+                                          }
+                                        },
+                                  child: Text(l.jobDelete),
+                                ),
+                              if (job.status == JobStatus.completed &&
+                                  c.outputs != null)
+                                OutlinedButton(
+                                  onPressed: c.downloading(job.id)
+                                      ? () => c.cancelDownload(job.id)
+                                      : () => c.downloadOutput(job),
+                                  child: Text(
+                                    c.downloading(job.id)
+                                        ? l.cancelDownload
+                                        : l.outputDownload,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        if (c.downloading(job.id))
+                          Text('${c.outputBytes[job.id] ?? 0} B'),
+                        if (c.outputFor(job.id) case final output?) ...[
+                          if (widget.onViewOutput != null)
+                            OutlinedButton(
+                              onPressed: () => widget.onViewOutput!(output),
+                              child: Text(l.viewerOutput),
+                            ),
+                          if (widget.onViewOutput != null)
+                            Text(l.viewerOutputNote),
+                          Text(
+                            '${l.outputDownloaded}: ${output.fileName} (${output.sizeBytes} B)',
+                          ),
+                        ],
+                      ],
                   ],
                 ),
               ),

@@ -60,29 +60,49 @@ final class HttpTrainingJobRepository implements TrainingJobRepository {
           },
         );
   @override
-  Future<Result<TrainingJob>> complete(String p, String id, int g) =>
+  Future<Result<Dataset>> complete(String p, String id, int g) =>
       !JobMapper.validId(p) || !JobMapper.validId(id)
       ? _invalid()
-      : _request('POST', '/api/v1/projects/$p/datasets/$id/complete', g, (
-          data,
-        ) {
-          final job = JobMapper.job(data);
-          if (job.id != id || job.projectId != p) {
+      : _request('POST', '/api/v1/datasets/$id/complete', g, (data) {
+          final dataset = JobMapper.dataset(data);
+          if (dataset.id != id || dataset.projectId != p) {
             throw const FormatException('identity');
           }
-          return job;
+          return dataset;
         });
   @override
-  Future<Result<List<TrainingJob>>> list(String p, int g) =>
-      !JobMapper.validId(p)
+  Future<Result<List<Dataset>>> list(String p, int g) => !JobMapper.validId(p)
       ? _invalid()
-      : _request('GET', '/api/v1/projects/$p/jobs', g, (data) {
+      : _request('GET', '/api/v1/projects/$p/datasets', g, (data) {
           if (data is! List) throw const FormatException('list');
-          final jobs = data.map(JobMapper.job).toList();
-          if (jobs.any((j) => j.projectId != p)) {
+          final rows = data.map(JobMapper.dataset).toList();
+          if (rows.any((row) => row.projectId != p)) {
             throw const FormatException('owner');
           }
-          return jobs;
+          return rows;
+        });
+  @override
+  Future<Result<Dataset>> getDataset(String p, String id, int g) async {
+    if (!JobMapper.validId(id)) return _invalid();
+    final result = await list(p, g);
+    if (result case Failure<List<Dataset>>(:final error)) return Failure(error);
+    final rows = (result as Success<List<Dataset>>).value.where(
+      (row) => row.id == id,
+    );
+    return rows.isEmpty
+        ? const Failure(DomainError('not_found'))
+        : Success(rows.first);
+  }
+
+  @override
+  Future<Result<TrainingJob>> startTraining(String id, int g) =>
+      !JobMapper.validId(id)
+      ? _invalid()
+      : _request('POST', '/api/v1/datasets/$id/training', g, (data) {
+          if (data is! Map<String, dynamic> || data['datasetId'] != id) {
+            throw const FormatException('dataset identity');
+          }
+          return JobMapper.job(data);
         });
   @override
   Future<Result<TrainingJob>> get(String id, int g) => !JobMapper.validId(id)
@@ -99,5 +119,5 @@ final class HttpTrainingJobRepository implements TrainingJobRepository {
   @override
   Future<Result<void>> delete(String id, int g) => !JobMapper.validId(id)
       ? _invalid()
-      : _request('DELETE', '/api/v1/jobs/$id', g, (_) {});
+      : _request('DELETE', '/api/v1/datasets/$id', g, (_) {});
 }

@@ -34,5 +34,7 @@ it.each(['photo.JPG', 'photo.jpeg', 'photo.PNG', 'photo.webp'])('accepts a suppo
   expect(archive?.files).toHaveLength(1)
 })
 it.each(['a.gif', 'a.svg', 'a.bmp', 'a.txt'])('rejects unsupported image/* files: %s', name => {
-  expect(buildDatasetArchive([new File(['x'], name, { type: 'image/gif' })])[0]?.code).toBe('DATASET_NO_IMAGES')
+  const [error, archive] = buildDatasetArchive([new File(['x'], name, { type: 'image/gif' })])
+  expect(error?.code).toBe('DATASET_NO_IMAGES')
+  expect(archive).toBeNull()
 })

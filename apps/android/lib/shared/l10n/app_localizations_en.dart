@@ -28,7 +28,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get upload => 'Upload';
 
   @override
-  String get uploadImages => 'Upload images and train';
+  String get uploadImages => 'Upload images';
+
+  @override
+  String get datasetLabel => 'Dataset';
+
+  @override
+  String get datasetReady => 'Ready · Not trained';
+
+  @override
+  String get startTraining => 'Start training';
 
   @override
   String get uploadModel => 'Upload PLY/SPZ model';
@@ -421,10 +430,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get datasetPolicy =>
-      'Choose 1–9999 JPG, PNG or WebP images. Originals upload sequentially without compression or conversion. Uploads pause in the background.';
+      'Choose 1–9999 JPG, PNG, WebP or still HEIC/HEIF/HIF images. JPG uploads unchanged; other formats convert locally to JPEG with standard GPS preserved. Uploads pause in the background.';
 
   @override
-  String get datasetName => 'Training job name';
+  String get datasetName => 'Dataset name';
 
   @override
   String get datasetPreview => 'Archive preview';
@@ -437,70 +446,70 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get datasetPaused =>
-      'Local upload paused. The server job status is shown separately.';
+      'Local upload paused. The dataset list shows server status.';
 
   @override
-  String get datasetResume => 'Check job and continue';
+  String get datasetResume => 'Check dataset and continue';
 
   @override
-  String get datasetRestart => 'Cancel old job and resubmit';
+  String get datasetRestart => 'Delete old dataset and resubmit';
 
   @override
   String get datasetRestartMessage =>
-      'Upload URLs cannot be renewed. The app will check and cancel the old uploading job, then create a new job and reupload these sources. Re-select images if the sources are unavailable.';
+      'Upload URLs cannot be renewed. The app will check and delete the old uploading dataset, then create a new dataset and reupload these sources. Re-select unavailable images.';
 
   @override
   String get datasetRestartRequired =>
-      'Upload URLs are unavailable after restart or expiry. Check the job first; if it is still uploading, confirm cancellation before submitting again.';
+      'Upload URLs are unavailable after restart or expiry. Check the dataset first; if it is still uploading, confirm deletion before submitting again.';
 
   @override
   String get datasetCreateUncertain =>
-      'The create response is uncertain. No retry was made. Refresh jobs and check ID, name and creation time, then explicitly identify this job.';
+      'The create response is uncertain. No retry was made. Refresh datasets and check ID, name and creation time before explicitly identifying this dataset.';
 
   @override
   String get datasetValidation =>
-      'Choose 1–9999 nonempty JPG, PNG or WebP images with matching names and MIME types. HEIC is unsupported.';
+      'Choose 1–9999 nonempty, decodable JPG, PNG, WebP or still HEIC/HEIF/HIF images. Transparent PNG/WebP remains unsupported; HEIF transparency is flattened to an opaque white or black background without alpha.';
 
   @override
   String get datasetDiscard => 'Cancel upload and clear sources';
 
   @override
   String get datasetDiscardMessage =>
-      'Stop local sends, check and cancel this server job, and clear unsubmitted sources. Identify the job first if creation is uncertain.';
+      'Stop local sends, delete this dataset and clear unsubmitted sources. Identify the dataset first if creation is uncertain.';
 
   @override
   String get datasetLeave => 'Pause and leave';
 
   @override
   String get datasetLeaveMessage =>
-      'Sources and confirmed objects remain. Nothing uploads in the background. Returning checks the job before resuming.';
+      'Sources and confirmed objects remain. Nothing uploads in the background. Returning checks the dataset before resuming.';
 
   @override
-  String get datasetConfirmCandidate => 'Identify as this created job';
+  String get datasetConfirmCandidate => 'Identify as this created dataset';
 
   @override
   String get datasetCandidateMessage =>
-      'Check the job ID, name and creation time. This links the record; it cannot infer uploaded objects or recover missing URLs.';
+      'Check the dataset ID, name and creation time. This links the record; it cannot infer uploaded objects or recover missing URLs.';
 
   @override
-  String get datasetNoCandidate => 'I checked; this job was not created';
+  String get datasetNoCandidate => 'I checked; this dataset was not created';
 
   @override
   String get datasetNoCandidateMessage =>
-      'Continue only after checking the complete job list and confirming creation failed. This clears the create intent and retains sources for a manual new submission.';
+      'Continue only after checking the complete dataset list and confirming creation failed. This clears the create intent and retains sources for a manual new submission.';
 
   @override
-  String get datasetCompleteRetry => 'Request queueing after checking';
+  String get datasetCompleteRetry => 'Confirm upload after checking';
 
   @override
   String get datasetCompleteMessage =>
       'Completion is not idempotent. Retry only when every image and manifest is acknowledged and a fresh query still shows UPLOADING. The app never retries automatically.';
 
   @override
-  String get trainingJobs => 'Training jobs';
+  String get trainingJobs => 'Datasets and training';
 
   @override
-  String get noTrainingJobs => 'No training jobs in this project';
+  String get noTrainingJobs => 'No datasets in this project';
 
   @override
   String get jobId => 'Job ID';
@@ -513,11 +522,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Cancellation may not stop the worker immediately. The job can still complete; this page keeps reconciling its actual status.';
 
   @override
-  String get jobDelete => 'Delete job record';
+  String get jobDelete => 'Delete dataset';
 
   @override
   String get jobDeleteMessage =>
-      'Delete this terminal job record and its local download?';
+      'Delete this dataset, its training record and local download?';
 
   @override
   String get jobStateError => 'The job state changed. Refresh the job.';
@@ -555,6 +564,38 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get jobCancelled => 'Cancelled';
+
+  @override
+  String get jobCancellationAccepted => 'Cancellation request accepted';
+
+  @override
+  String get jobCancellationPending => 'Cancellation in progress';
+
+  @override
+  String get jobCleanupPending => 'Cleaning up cloud resources';
+
+  @override
+  String get jobComputeWaiting => 'Waiting for compute task creation';
+
+  @override
+  String get jobComputeStarting => 'Compute instance starting';
+
+  @override
+  String get jobComputeRunning => 'Compute task running';
+
+  @override
+  String get jobComputeSucceeded => 'Compute task completed';
+
+  @override
+  String get jobComputeFailed => 'Compute task failed';
+
+  @override
+  String get jobComputeCancelled => 'Compute task cancelled';
+
+  @override
+  String jobComputeReason(String reason) {
+    return 'Status reason: $reason';
+  }
 
   @override
   String get viewerOpenLocal => 'Open local PLY/SPZ';

@@ -71,7 +71,7 @@ node apps/web2/scripts/create-viewer-test-models.mjs
 | `/login` | Identity | 登录 / 注册 |
 | `/app/home` | Project | 主页：最近工程、新建/打开 |
 | `/app/projects` | Project + ModelAsset | 工程列表、上传模型 |
-| `/app/upload` | Dataset-training | 图片数据集归档直传 + 训练任务 |
+| `/app/upload` | Dataset-training | 图片目录预处理、归档直传；训练需用户单独启动 |
 | `/app/layer` | Viewer + ModelAsset | Native3DGS WebGPU 只读查看，本机/工程模型、浏览与截图 |
 | `/app/supersplat` | Editor | SuperSplat iframe；无云端模型也可进，可打开本地 PLY/SPZ |
 | `/app/help` | Presentation | 帮助 |

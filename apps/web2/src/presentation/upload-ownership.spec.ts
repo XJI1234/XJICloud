@@ -3,7 +3,9 @@ import { createApp, h, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import i18n from '@/app/i18n'
 import { ok } from '@/shared/result'
-import { buildDatasetArchive } from '@/features/dataset-training/domain/services/dataset-archive.service'
+import { buildPreparedDatasetArchive, projectPreparedDataset } from '@/features/dataset-training/domain/services/dataset-archive.service'
+import { inspectDatasetFolderUseCase, prepareDatasetUseCase } from '@/features/dataset-training/application/use-cases/prepare-dataset.usecase'
+import { applyFolderRules } from '@/features/dataset-training/domain/services/dataset-preprocessing.service'
 import ModelUploadPanel from '@/features/model-asset/presentation/ModelUploadPanel.vue'
 import DatasetUploadPanel from '@/features/dataset-training/presentation/DatasetUploadPanel.vue'
 import TrainingJobPanel from '@/features/dataset-training/presentation/TrainingJobPanel.vue'
@@ -12,8 +14,12 @@ const mocks = vi.hoisted(() => ({ list: vi.fn(), upload: vi.fn(), submit: vi.fn(
 vi.mock('@/features/project/presentation/composables/useProjectWorkspace', () => ({ useProjectWorkspace: () => ({ subscribe: () => () => undefined, activeProjectId: () => 'p' }) }))
 vi.mock('@/features/model-asset/presentation/composables/useModelAssets', () => ({ useModelAssets: () => mocks }))
 vi.mock('@/features/dataset-training/presentation/composables/useDatasetTraining', () => ({ useDatasetTraining: () => ({
-  ...mocks, archiveFolder: buildDatasetArchive, isActiveJob: () => true,
-  watchHub: { ...mocks, subscribe: () => () => undefined, jobs: () => [], connectionFailed: () => false },
+  ...mocks, archivePrepared: buildPreparedDatasetArchive, isActiveJob: () => true,
+  inspectFolder: inspectDatasetFolderUseCase, resolveFolderRules: applyFolderRules, projectPrepared: projectPreparedDataset,
+  prepare: (input: Parameters<typeof prepareDatasetUseCase>[1]) => prepareDatasetUseCase({
+    conversion: { convertToJpeg: () => { throw new Error('JPEG should not be converted') } },
+  }, input),
+  watchHub: { ...mocks, subscribe: () => () => undefined, jobs: () => [], generation: () => 0, connectionFailed: () => false },
 }) }))
 vi.mock('@/presentation/components/WaitOverlay.vue', () => ({ default: { render: () => null } }))
 let app: App | undefined, host: HTMLElement | undefined
@@ -52,9 +58,13 @@ describe('upload and list page owners', () => {
     mocks.submit.mockImplementation(input => { signal = input.signal; return new Promise(resolve => { finish = resolve }) })
     await mount(DatasetUploadPanel)
     const input = host!.querySelector('input[type=file]')!
-    Object.defineProperty(input, 'files', { value: [new File(['image'], 'a.jpg')] })
+    const image = new File(['image'], 'a.jpg')
+    Object.defineProperty(image, 'webkitRelativePath', { value: 'folder/a.jpg' })
+    Object.defineProperty(input, 'files', { value: [image] })
     input.dispatchEvent(new Event('change')); await flush()
-    const start = [...host!.querySelectorAll('button')].find(button => button.textContent?.trim() === i18n.global.t('dataset.startUpload'))!
+    const start = [...host!.querySelectorAll('button')]
+      .find(button => button.textContent?.trim() === i18n.global.t('dataset.uploadSuccessfulImages', { count: 1 }))!
+    await vi.waitFor(() => expect(start.disabled).toBe(false))
     start.click(); await flush()
     app!.unmount(); app = undefined
     expect(signal.aborted).toBe(true)
