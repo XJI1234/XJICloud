@@ -9,7 +9,7 @@ import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
-class WorkerQueueIsolationTest {
+class LegacyWorkerPollingTest {
 
     // Verifies that polling assigns no job and clears any existing assignment.
     @Test

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -44,6 +45,7 @@ import org.springframework.test.web.servlet.MockMvc;
         "xjicloud.eci-manager.api-key=test-only",
         "xjicloud.eci-manager.training-image=example.test/training:test",
         "xjicloud.admin.default-password=test-only-admin-password",
+        "xjicloud.worker.shared-secret=test-only-worker-secret",
         "xjicloud.oss.endpoint=http://127.0.0.1:19000",
         "xjicloud.oss.region=us-east-1",
         "xjicloud.oss.bucket=dataset-test",
@@ -156,6 +158,36 @@ class TrainingExecutionBoundaryApiTest {
         assertThat(current.path("executionId").asText()).isEqualTo(executionId);
         assertThat(rows()).hasSize(1);
         verify(queue, times(1)).enqueue(any());
+    }
+
+    /** Verifies that an authenticated legacy poll leaves the queued training job untouched. */
+    @Test
+    void legacyWorkerPollingLeavesTrainingJobQueued() throws Exception {
+        String datasetId = readyDataset("Legacy worker polling");
+        JsonNode started = postJson("/api/v1/datasets/" + datasetId + "/training", "{}");
+        String jobId = started.path("id").asText();
+        assertThat(started.path("status").asText()).isEqualTo("QUEUED");
+        verify(queue).enqueue(UUID.fromString(jobId));
+
+        String registerPath = "/api/v1/worker/register";
+        String registration = mvc.perform(post(registerPath).servletPath(registerPath)
+                        .header("X-Worker-Secret", "test-only-worker-secret")
+                        .contentType("application/json").content("{\"name\":\"legacy-polling-test\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String workerToken = json.readTree(registration).path("data").path("token").asText();
+        assertThat(workerToken).isNotBlank();
+
+        String pollPath = "/api/v1/worker/jobs/next";
+        String response = mvc.perform(get(pollPath).servletPath(pollPath)
+                        .header("Authorization", "Bearer " + workerToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        JsonNode poll = json.readTree(response);
+        assertThat(poll.path("success").asBoolean()).isTrue();
+        JsonNode data = poll.path("data");
+        assertThat(data.isNull() || data.isMissingNode()).as("poll returns no job data").isTrue();
+        verifyNoMoreInteractions(queue);
+
+        assertThat(job(jobId).path("status").asText()).isEqualTo("QUEUED");
     }
 
     @Test
