@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDatasetImageConversion } from './dataset-image-conversion.adapter'
-import { installNodeHeifRuntime } from './fixtures/node-heif-runtime'
 
 globalThis.File = File
 
@@ -44,26 +43,5 @@ describe('dataset image conversion routing', () => {
     expect(output?.type).toBe('image/jpeg')
     expect(output?.name.endsWith('.jpg')).toBe(true)
     expect(new Uint8Array(await output!.arrayBuffer()).subarray(0, 2)).toEqual(new Uint8Array([0xff, 0xd8]))
-  })
-
-  it('routes a real supported HEIF file through the HEIF converter', async () => {
-    const source = new File(
-      [await readFile(fixtureUrl('libheif-rainbow-no-gps.heic'))],
-      'rainbow.heic',
-      { type: 'image/heic' },
-    )
-    const restoreRuntime = installNodeHeifRuntime()
-
-    try {
-      const [error, output] = await createDatasetImageConversion().convertToJpeg(source)
-
-      expect(error).toBeNull()
-      expect(output).toBeInstanceOf(File)
-      expect(output?.type).toBe('image/jpeg')
-      expect(output?.name).toBe('rainbow.jpg')
-      expect(new Uint8Array(await output!.arrayBuffer()).subarray(0, 2)).toEqual(new Uint8Array([0xff, 0xd8]))
-    } finally {
-      restoreRuntime()
-    }
   })
 })

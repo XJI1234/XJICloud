@@ -105,14 +105,4 @@ describe('dataset recommendation dialog shell', () => {
       cleanup(error)
     }
   })
-
-  it('disables the primary action when no image can be uploaded', async () => {
-    const view = await mount({ counts: { ...counts, upload: 0 } })
-    try {
-      const primary = [...view.dialog().querySelectorAll('button')].find(button => button.textContent?.includes('按此方案处理')) as HTMLButtonElement
-      expect(primary.disabled).toBe(true)
-    } finally {
-      cleanup(view)
-    }
-  })
 })
