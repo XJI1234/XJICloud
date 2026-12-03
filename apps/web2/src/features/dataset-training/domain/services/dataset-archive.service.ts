@@ -197,14 +197,3 @@ export function buildPreparedDatasetArchive(images: readonly PreparedImage[]): R
   const manifestBlob = new Blob([serializeManifest(metadata.manifest)], { type: 'application/json' })
   return ok({ manifest: metadata.manifest, files: metadata.files, manifestBlob })
 }
-
-export function summarizeDatasetArchive(
-  images: readonly PreparedImage[],
-): Result<{ imageCount: number; totalBytes: number }> {
-  const [error, metadata] = createArchiveMetadata(images)
-  if (error || !metadata) return err(error ?? new DomainError('UNKNOWN'))
-
-  const manifestBytes = new TextEncoder().encode(serializeManifest(metadata.manifest)).byteLength
-  const imageBytes = metadata.files.reduce((sum, file) => sum + file.sizeBytes, 0)
-  return ok({ imageCount: metadata.files.length, totalBytes: imageBytes + manifestBytes })
-}

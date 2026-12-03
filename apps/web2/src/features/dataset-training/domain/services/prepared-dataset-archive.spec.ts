@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { DomainError } from '@/shared/domain-error'
 import type { DatasetSource, PreparedDataset, PreparedImage, SkippedFile } from '../entities/dataset-preprocessing.entity'
 import type { DatasetManifest } from '../entities/training-job.entity'
-import { buildPreparedDatasetArchive, projectPreparedDataset, summarizeDatasetArchive, totalArchiveBytes } from './dataset-archive.service'
+import { buildPreparedDatasetArchive, projectPreparedDataset, totalArchiveBytes } from './dataset-archive.service'
 
 function prepared(relativePath: string, file = new File(['xx'], relativePath.split('/').at(-1)!)): PreparedImage {
   const originalName = relativePath.split('/').at(-1)!
@@ -52,7 +52,7 @@ describe('dataset archive', () => {
     expect(totalArchiveBytes(archive!)).toBe(5 + archive!.manifestBlob.size)
   })
 
-  it('summarizes actual converted bytes with archive manifest byte size without creating a Blob', () => {
+  it('projects converted image bytes and the Unicode manifest byte size of the built archive', () => {
     const original = new File(['original png bytes'], '输入 图.png', { type: 'image/png' })
     const converted = new File([new Uint8Array([0, 1, 2, 3, 4, 5, 6])], '已转换.jpg', { type: 'image/jpeg' })
     const images: PreparedImage[] = [
@@ -71,30 +71,12 @@ describe('dataset archive', () => {
     ]
     const [archiveError, archive] = buildPreparedDatasetArchive(images)
     expect(archiveError).toBeNull()
-    const blobSpy = vi.spyOn(globalThis, 'Blob')
 
-    try {
-      const [error, summary] = summarizeDatasetArchive(images)
-      expect(error).toBeNull()
-      expect(summary).toEqual({
-        imageCount: 2,
-        totalBytes: totalArchiveBytes(archive!),
-      })
-      expect(blobSpy).not.toHaveBeenCalled()
-    } finally {
-      blobSpy.mockRestore()
-    }
-  })
+    const projection = projectPreparedDataset({ folderName: '公寓', images, skipped: [] })
 
-  it('rejects empty and over-limit prepared image sets when summarizing', () => {
-    const [emptyError, emptySummary] = summarizeDatasetArchive([])
-    expect(emptyError?.code).toBe('DATASET_NO_IMAGES')
-    expect(emptySummary).toBeNull()
-
-    const image = prepared('a.jpg')
-    const [tooManyError, tooManySummary] = summarizeDatasetArchive(Array.from({ length: 10000 }, () => image))
-    expect(tooManyError?.code).toBe('DATASET_TOO_MANY_IMAGES')
-    expect(tooManySummary).toBeNull()
+    expect(projection.imageCount).toBe(archive!.manifest.imageCount)
+    expect(projection.imageBytes).toBe(11)
+    expect(projection.totalBytes).toBe(totalArchiveBytes(archive!))
   })
 
   it('keeps an existing JPEG File regardless of MIME and byte validity', () => {
