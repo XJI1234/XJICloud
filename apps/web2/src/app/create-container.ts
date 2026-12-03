@@ -15,7 +15,7 @@ import { createOpfsModelCache } from '@/features/model-asset/infrastructure/repo
 import { createHttpViewerStorage } from '@/features/viewer/infrastructure/repositories/http-viewer-storage.repository'
 import { createPostMessageEditorBridge } from '@/features/editor/infrastructure/post-message-editor.bridge'
 
-export type CreateContainerOptions = {
+type CreateContainerOptions = {
   storage?: Storage
   fetchImpl?: typeof fetch
   baseUrl?: string

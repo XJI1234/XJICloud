@@ -64,13 +64,3 @@ export class DomainError extends Error {
     this.details = options?.details
   }
 }
-
-export function toDomainError(error: unknown): DomainError {
-  if (error instanceof DomainError) {
-    return error
-  }
-  if (error instanceof Error) {
-    return new DomainError('UNKNOWN', error.message)
-  }
-  return new DomainError('UNKNOWN', String(error))
-}

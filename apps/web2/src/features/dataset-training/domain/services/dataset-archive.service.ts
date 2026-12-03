@@ -116,7 +116,7 @@ function serializeManifest(manifest: DatasetManifest) {
   return JSON.stringify(manifest, null, 2)
 }
 
-export type PreparedDatasetProjection = {
+type PreparedDatasetProjection = {
   canArchive: boolean
   archiveError: 'DATASET_NO_IMAGES' | 'DATASET_TOO_MANY_IMAGES' | null
   imageCount: number

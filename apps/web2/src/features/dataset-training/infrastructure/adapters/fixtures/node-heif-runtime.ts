@@ -70,7 +70,7 @@ export function installNodeHeifRuntime(): () => void {
   }
 }
 
-export function heifCoreAssetUrls(): { workerUrl: URL; wasmUrl: URL; manifestUrl: URL } {
+function heifCoreAssetUrls(): { workerUrl: URL; wasmUrl: URL; manifestUrl: URL } {
   const require = createRequire(import.meta.url)
   return {
     workerUrl: pathToFileURL(require.resolve('@heif-convert/core/worker')),
