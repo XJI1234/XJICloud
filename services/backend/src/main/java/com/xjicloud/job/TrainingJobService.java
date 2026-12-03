@@ -73,58 +73,6 @@ public class TrainingJobService {
     }
 
     @Transactional
-    public void updateProgress(UUID jobId, JobStatus status, int progress, String stage, String message) {
-        TrainingJob job = requireJob(jobId);
-        job.setStatus(status);
-        job.setProgress(progress);
-        job.setStage(stage);
-        job.setMessage(message);
-        job.setUpdatedAt(Instant.now());
-        trainingJobRepository.save(job);
-        publishProgress(job);
-    }
-
-    @Transactional
-    public void markRunning(UUID jobId, UUID workerId) {
-        TrainingJob job = requireJob(jobId);
-        job.setStatus(JobStatus.RUNNING);
-        job.setWorkerId(workerId);
-        job.setStage("training");
-        job.setMessage("算力容器已开始训练");
-        job.setUpdatedAt(Instant.now());
-        trainingJobRepository.save(job);
-        publishProgress(job);
-    }
-
-    @Transactional
-    public JobResponse markCompleted(UUID jobId, String outputOssKey) {
-        TrainingJob job = requireJob(jobId);
-        job.setStatus(JobStatus.COMPLETED);
-        job.setProgress(100);
-        job.setStage("completed");
-        job.setMessage("训练完成");
-        job.setOutputOssKey(outputOssKey);
-        job.setOutputDownloadUrl(ossStorageService.presignGetUrl(outputOssKey));
-        job.setUpdatedAt(Instant.now());
-        trainingJobRepository.save(job);
-        publishProgress(job);
-        return toResponse(job);
-    }
-
-    @Transactional
-    public JobResponse markFailed(UUID jobId, String errorMessage) {
-        TrainingJob job = requireJob(jobId);
-        job.setStatus(JobStatus.FAILED);
-        job.setStage("failed");
-        job.setMessage("训练失败");
-        job.setErrorMessage(errorMessage);
-        job.setUpdatedAt(Instant.now());
-        trainingJobRepository.save(job);
-        publishProgress(job);
-        return toResponse(job);
-    }
-
-    @Transactional
     public JobResponse retryJob(UUID jobId) {
         return retryJob(jobId, TrainingProvider.ALIYUN);
     }

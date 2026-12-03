@@ -3,13 +3,6 @@ package com.xjicloud.worker;
 import com.xjicloud.auth.JwtService;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.WorkerProperties;
-import com.xjicloud.job.DatasetAssetRepository;
-import com.xjicloud.job.JobStatus;
-import com.xjicloud.job.TrainingJob;
-import com.xjicloud.job.TrainingJobRepository;
-import com.xjicloud.job.TrainingJobService;
-import com.xjicloud.oss.OssStorageService;
-import com.xjicloud.queue.RedisQueueService;
 import com.xjicloud.worker.dto.JobCompleteRequest;
 import com.xjicloud.worker.dto.JobFailRequest;
 import com.xjicloud.worker.dto.JobProgressRequest;
@@ -31,30 +24,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class WorkerService {
 
     private final WorkerNodeRepository workerNodeRepository;
-    private final TrainingJobRepository trainingJobRepository;
-    private final DatasetAssetRepository datasetAssetRepository;
-    private final TrainingJobService trainingJobService;
-    private final OssStorageService ossStorageService;
-    private final RedisQueueService redisQueueService;
     private final JwtService jwtService;
     private final WorkerProperties workerProperties;
 
     public WorkerService(
             WorkerNodeRepository workerNodeRepository,
-            TrainingJobRepository trainingJobRepository,
-            DatasetAssetRepository datasetAssetRepository,
-            TrainingJobService trainingJobService,
-            OssStorageService ossStorageService,
-            RedisQueueService redisQueueService,
             JwtService jwtService,
             WorkerProperties workerProperties
     ) {
         this.workerNodeRepository = workerNodeRepository;
-        this.trainingJobRepository = trainingJobRepository;
-        this.datasetAssetRepository = datasetAssetRepository;
-        this.trainingJobService = trainingJobService;
-        this.ossStorageService = ossStorageService;
-        this.redisQueueService = redisQueueService;
         this.jwtService = jwtService;
         this.workerProperties = workerProperties;
     }
@@ -136,18 +114,6 @@ public class WorkerService {
                 workerNodeRepository.save(worker);
             }
         }
-    }
-
-    private void requireWorkerJob(WorkerNode worker, UUID jobId) {
-        if (worker.getCurrentJobId() == null || !worker.getCurrentJobId().equals(jobId)) {
-            throw new BusinessException("Worker 未绑定该任务", HttpStatus.FORBIDDEN);
-        }
-    }
-
-    private void releaseWorker(WorkerNode worker) {
-        worker.setStatus(WorkerStatus.IDLE);
-        worker.setCurrentJobId(null);
-        workerNodeRepository.save(worker);
     }
 
     private void validateSharedSecret(String sharedSecret) {
