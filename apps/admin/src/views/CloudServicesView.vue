@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import CredentialTable from '@/components/CredentialTable.vue'
 import { ApiError } from '@/stores/auth'
 import {
   createAutoDlToken,
@@ -711,47 +712,17 @@ function errorText(error: unknown, fallback: string) {
         <p v-if="credentialsError" class="error-text" role="alert">{{ credentialsError }}</p>
 
         <div v-if="credentialsLoading" class="cloud-service-state">正在加载 ECI 凭据…</div>
-        <div v-else-if="credentials.length" class="eci-table-wrap">
-          <table class="admin-table eci-table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>脱敏值</th>
-                <th>当前</th>
-                <th>更新时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in credentials" :key="item.id">
-                <td>{{ item.name }}</td>
-                <td><code>{{ item.accessKeyHint }}</code></td>
-                <td>
-                  <span v-if="item.current" class="badge badge--success">当前</span>
-                  <span v-else class="cloud-service-muted">非当前</span>
-                </td>
-                <td>{{ formatTime(item.updatedAt) }}</td>
-                <td>
-                  <div class="eci-row-actions">
-                    <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialPending || item.current" @click="selectCredential(item)">
-                      选用
-                    </button>
-                    <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialPending" @click="testCredential(item)">
-                      测通
-                    </button>
-                    <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialPending" @click="renameCredential(item)">
-                      改名
-                    </button>
-                    <button class="cloud-btn cloud-btn--danger" type="button" :disabled="credentialPending || item.current" @click="deleteCredential(item)">
-                      删除
-                    </button>
-                  </div>
-                  <p v-if="testResults[item.id]" class="eci-test-detail">{{ testResults[item.id] }}</p>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <CredentialTable
+          v-else-if="credentials.length"
+          :rows="credentials"
+          :pending="credentialPending"
+          :test-results="testResults"
+          :format-time="formatTime"
+          @select="selectCredential"
+          @test="testCredential"
+          @rename="renameCredential"
+          @delete="deleteCredential"
+        />
         <p v-else class="cloud-service-empty">暂无 ECI Access Credential。</p>
       </section>
 
@@ -1035,69 +1006,17 @@ function errorText(error: unknown, fallback: string) {
         <p v-if="autoDlTokensError" class="error-text" role="alert">{{ autoDlTokensError }}</p>
 
         <div v-if="autoDlTokensLoading" class="cloud-service-state">正在加载 AutoDL Token…</div>
-        <div v-else-if="autoDlTokens.length" class="eci-table-wrap">
-          <table class="admin-table eci-table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>脱敏值</th>
-                <th>当前</th>
-                <th>更新时间</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in autoDlTokens" :key="item.id">
-                <td>{{ item.name }}</td>
-                <td><code>{{ item.tokenHint }}</code></td>
-                <td>
-                  <span v-if="item.current" class="badge badge--success">当前</span>
-                  <span v-else class="cloud-service-muted">非当前</span>
-                </td>
-                <td>{{ formatTime(item.updatedAt) }}</td>
-                <td>
-                  <div class="eci-row-actions">
-                    <button
-                      class="cloud-btn cloud-btn--ghost"
-                      type="button"
-                      :disabled="autoDlTokenPending || item.current"
-                      @click="selectAutoDlTokenItem(item)"
-                    >
-                      选用
-                    </button>
-                    <button
-                      class="cloud-btn cloud-btn--ghost"
-                      type="button"
-                      :disabled="autoDlTokenPending"
-                      @click="testAutoDlTokenItem(item)"
-                    >
-                      测通
-                    </button>
-                    <button
-                      class="cloud-btn cloud-btn--ghost"
-                      type="button"
-                      :disabled="autoDlTokenPending"
-                      @click="renameAutoDlTokenItem(item)"
-                    >
-                      改名
-                    </button>
-                    <button
-                      class="cloud-btn cloud-btn--danger"
-                      type="button"
-                      :disabled="autoDlTokenPending || item.current"
-                      @click="deleteAutoDlTokenItem(item)"
-                    >
-                      删除
-                    </button>
-                  </div>
-                  <p v-if="autoDlTestResults[item.id]" class="eci-test-detail">
-                    {{ autoDlTestResults[item.id] }}
-                  </p>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <CredentialTable
+          v-else-if="autoDlTokens.length"
+          :rows="autoDlTokens"
+          :pending="autoDlTokenPending"
+          :test-results="autoDlTestResults"
+          :format-time="formatTime"
+          @select="selectAutoDlTokenItem"
+          @test="testAutoDlTokenItem"
+          @rename="renameAutoDlTokenItem"
+          @delete="deleteAutoDlTokenItem"
+        />
         <p v-else class="cloud-service-empty">暂无 AutoDL Token。</p>
       </section>
     </section>
@@ -1180,31 +1099,9 @@ function errorText(error: unknown, fallback: string) {
   overflow-x: auto;
 }
 
-.eci-table td {
-  vertical-align: top;
-}
-
-.eci-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.eci-row-actions .cloud-btn {
-  min-height: 32px;
-  padding: 0 10px;
-}
-
-.eci-test-detail,
 .cloud-service-empty,
-.cloud-service-muted,
 .cloud-service-state {
   color: #94a3b8;
-}
-
-.eci-test-detail {
-  margin: 8px 0 0;
-  font-size: 12px;
 }
 
 .cloud-config-fields {

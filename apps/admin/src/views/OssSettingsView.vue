@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import CredentialTable from '@/components/CredentialTable.vue'
 import { ApiError } from '@/stores/auth'
 import {
   createOssAccessCredential,
@@ -322,47 +323,17 @@ function errorText(error: unknown, fallback: string) {
       <p v-if="message">{{ message }}</p>
       <p v-if="errorMessage" class="error-text" role="alert">{{ errorMessage }}</p>
 
-      <div v-if="credentials.length" class="oss-table-wrap">
-        <table class="admin-table oss-table">
-          <thead>
-            <tr>
-              <th>名称</th>
-              <th>脱敏值</th>
-              <th>当前</th>
-              <th>更新时间</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in credentials" :key="item.id">
-              <td>{{ item.name }}</td>
-              <td><code>{{ item.accessKeyHint }}</code></td>
-              <td>
-                <span v-if="item.current" class="badge badge--success">当前</span>
-                <span v-else class="oss-muted">非当前</span>
-              </td>
-              <td>{{ formatTime(item.updatedAt) }}</td>
-              <td>
-                <div class="oss-row-actions">
-                  <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialPending || item.current" @click="selectCredential(item)">
-                    选用
-                  </button>
-                  <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialPending" @click="testCredential(item)">
-                    测通
-                  </button>
-                  <button class="cloud-btn cloud-btn--ghost" type="button" :disabled="credentialPending" @click="renameCredential(item)">
-                    改名
-                  </button>
-                  <button class="cloud-btn cloud-btn--danger" type="button" :disabled="credentialPending || item.current" @click="deleteCredential(item)">
-                    删除
-                  </button>
-                </div>
-                <p v-if="testResults[item.id]" class="oss-test-detail">{{ testResults[item.id] }}</p>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <CredentialTable
+        v-if="credentials.length"
+        :rows="credentials"
+        :pending="credentialPending"
+        :test-results="testResults"
+        :format-time="formatTime"
+        @select="selectCredential"
+        @test="testCredential"
+        @rename="renameCredential"
+        @delete="deleteCredential"
+      />
       <p v-else class="oss-empty">暂无 OSS Access Credential。</p>
     </section>
   </div>
@@ -418,33 +389,7 @@ function errorText(error: unknown, fallback: string) {
   border-radius: 10px;
 }
 
-.oss-table-wrap {
-  overflow-x: auto;
-}
-
-.oss-table td {
-  vertical-align: top;
-}
-
-.oss-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.oss-row-actions .cloud-btn {
-  min-height: 32px;
-  padding: 0 10px;
-}
-
-.oss-test-detail,
-.oss-empty,
-.oss-muted {
+.oss-empty {
   color: #94a3b8;
-}
-
-.oss-test-detail {
-  margin: 8px 0 0;
-  font-size: 12px;
 }
 </style>
