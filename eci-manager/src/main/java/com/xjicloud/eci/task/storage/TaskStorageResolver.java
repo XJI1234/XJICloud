@@ -61,14 +61,6 @@ public class TaskStorageResolver {
         return resolveAndBuildEnv(taskId, null, storage, callerEnv, null);
     }
 
-    public Map<String, String> resolveAndBuildEnv(
-            UUID taskId,
-            TaskStorageRequest storage,
-            Map<String, String> callerEnv,
-            CloudResourceConfigSnapshot.Oss configSnapshot) {
-        return resolveAndBuildEnv(taskId, null, storage, callerEnv, configSnapshot);
-    }
-
     /** 按本次训练 provider 选择 OSS endpoint；专用地址为空时回退公网。 */
     public Map<String, String> resolveAndBuildEnv(
             UUID taskId,
