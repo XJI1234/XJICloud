@@ -111,6 +111,7 @@ class TrainingDispatchServiceTest {
                 .thenReturn(new ClassPathResource("3dgs-bootstrap.py"));
     }
 
+    /** Confirms an Aliyun job binds once and sends the ECI request with dataset keys. */
     @Test
     void dispatchBindsOneEciTaskWithStoredDatasetKeysAndOneShotCommandOutsideDatabaseTransaction()
             throws IOException {
@@ -131,12 +132,11 @@ class TrainingDispatchServiceTest {
         assertThat(persisted.getStatus()).isEqualTo(JobStatus.QUEUED);
         assertThat(persisted.getEciTaskId()).isEqualTo(taskId);
         assertThat(persisted.getOutputOssKey()).isEqualTo(expectedOutputKey(jobId));
+        assertThat(persisted.getProvider()).isEqualTo(TrainingProvider.ALIYUN);
         assertThat(persisted.getClientRequestId()).isEqualTo("request-key-1");
-        assertThat(eciProperties.trainingImage()).isEqualTo("registry.example.test/xjicloud/worker:test");
-        assertThat(eciProperties.connectTimeout()).isEqualTo(Duration.ofMillis(125));
-        assertThat(eciProperties.readTimeout()).isEqualTo(Duration.ofMillis(750));
         ArgumentCaptor<EciManagerTaskRequest> request = ArgumentCaptor.forClass(EciManagerTaskRequest.class);
         verify(eciManagerClient).createTask(request.capture());
+        assertThat(request.getValue().provider()).isEqualTo("ECI");
         assertThat(request.getValue().clientRequestId()).isEqualTo("request-key-1");
         assertThat(request.getValue().image()).isEqualTo("registry.example.test/xjicloud/worker:test");
         assertThat(request.getValue().command()).containsExactly("/opt/3dgs/docker/entrypoint.sh");
@@ -783,23 +783,6 @@ class TrainingDispatchServiceTest {
         } catch (ReflectiveOperationException ex) {
             throw new AssertionError("Cannot stub task response property " + property, ex);
         }
-    }
-
-    @Test
-    void dispatchSendsEciWireProviderForAliyunJob() {
-        UUID jobId = queuedJob(1, "request-key-aliyun-provider");
-        TrainingJob job = jobs.findById(jobId).orElseThrow();
-        job.setProvider(TrainingProvider.ALIYUN);
-        jobs.saveAndFlush(job);
-        UUID taskId = UUID.randomUUID();
-        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId);
-        when(eciManagerClient.createTask(any())).thenReturn(new EciManagerTaskResponse(taskId, "STARTING"));
-
-        dispatchService.dispatchNext();
-
-        ArgumentCaptor<EciManagerTaskRequest> captured = ArgumentCaptor.forClass(EciManagerTaskRequest.class);
-        verify(eciManagerClient).createTask(captured.capture());
-        assertThat(captured.getValue().provider()).isEqualTo("ECI");
     }
 
     @Test

@@ -16,6 +16,8 @@ import com.xjicloud.common.GlobalExceptionHandler;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -68,7 +70,7 @@ class CloudResourceConfigControllerTest {
     @Test
     @WithMockUser(roles = "ADMIN")
     void adminGetReturnsGroupedSections() throws Exception {
-        when(eciManagerClient.getCloudResourceConfig()).thenReturn(view("vpc-test-1"));
+        when(eciManagerClient.getCloudResourceConfig()).thenReturn(view("vpc-test-1", "true", "900", "database"));
 
         mockMvc.perform(get(PATH))
                 .andExpect(status().isOk())
@@ -82,94 +84,84 @@ class CloudResourceConfigControllerTest {
                 .andExpect(jsonPath("$.data.advanced.id").value("advanced"));
     }
 
-    @Test
+    /** PUT 逐个覆盖支持的分类，验证文本值透传及配置响应。 */
+    @ParameterizedTest
+    @CsvSource({
+            "network, ECI_VPC_ID, vpc-test-2",
+            "oss, ECI_OSS_ENABLED, true",
+            "advanced, ECI_CREATE_TIMEOUT_SEC, 900"
+    })
     @WithMockUser(roles = "ADMIN")
-    void putNetworkForwardsTextValues() throws Exception {
-        when(eciManagerClient.saveCloudResourceConfigSection("network", Map.of("ECI_VPC_ID", "vpc-test-2")))
-                .thenReturn(view("vpc-test-2"));
+    void putForwardsTextValues(String section, String key, String value) throws Exception {
+        Map<String, String> values = Map.of(key, value);
+        when(eciManagerClient.saveCloudResourceConfigSection(section, values))
+                .thenReturn(view("vpc-test-2", "true", "900", "database"));
+        String field = "$.data." + section + ".fields[0]";
 
-        mockMvc.perform(put(PATH + "/network")
+        mockMvc.perform(put(PATH + "/" + section)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"ECI_VPC_ID":"vpc-test-2"}
-                                """))
+                        .content("{\"%s\":\"%s\"}".formatted(key, value)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.network.fields[0].value").value("vpc-test-2"));
+                .andExpect(jsonPath(field + ".key").value(key))
+                .andExpect(jsonPath(field + ".value").value(value))
+                .andExpect(jsonPath(field + ".source").value("database"));
 
-        verify(eciManagerClient).saveCloudResourceConfigSection("network", Map.of("ECI_VPC_ID", "vpc-test-2"));
+        verify(eciManagerClient).saveCloudResourceConfigSection(section, values);
     }
 
-    @Test
+    /** DELETE 逐个验证支持的分类转发到对应的重置操作。 */
+    @ParameterizedTest
+    @CsvSource({
+            "network, ECI_VPC_ID, ''",
+            "oss, ECI_OSS_ENABLED, true",
+            "advanced, ECI_CREATE_TIMEOUT_SEC, 1800"
+    })
     @WithMockUser(roles = "ADMIN")
-    void putOssAndAdvancedKeepBooleanTextValues() throws Exception {
-        when(eciManagerClient.saveCloudResourceConfigSection("oss", Map.of("ECI_OSS_ENABLED", "true")))
-                .thenReturn(view("vpc-test-1"));
-        when(eciManagerClient.saveCloudResourceConfigSection("advanced", Map.of("ECI_CREATE_TIMEOUT_SEC", "900")))
-                .thenReturn(view("vpc-test-1"));
+    void deleteResetsRequestedSection(String section, String key, String value) throws Exception {
+        when(eciManagerClient.resetCloudResourceConfigSection(section))
+                .thenReturn(view("", "true", "1800", "default"));
+        String field = "$.data." + section + ".fields[0]";
 
-        mockMvc.perform(put(PATH + "/oss")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"ECI_OSS_ENABLED":"true"}
-                                """))
-                .andExpect(status().isOk());
-        mockMvc.perform(put(PATH + "/advanced")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"ECI_CREATE_TIMEOUT_SEC":"900"}
-                                """))
-                .andExpect(status().isOk());
+        mockMvc.perform(delete(PATH + "/" + section))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data." + section + ".id").value(section))
+                .andExpect(jsonPath(field + ".key").value(key))
+                .andExpect(jsonPath(field + ".value").value(value))
+                .andExpect(jsonPath(field + ".source").value("default"));
 
-        verify(eciManagerClient).saveCloudResourceConfigSection("oss", Map.of("ECI_OSS_ENABLED", "true"));
-        verify(eciManagerClient).saveCloudResourceConfigSection("advanced", Map.of("ECI_CREATE_TIMEOUT_SEC", "900"));
+        verify(eciManagerClient).resetCloudResourceConfigSection(section);
     }
 
-    @Test
+    /** OSS 和高级分类的字段校验错误都保留 8081 返回的消息。 */
+    @ParameterizedTest
+    @CsvSource({
+            "oss, ECI_OSS_ENABLED, yes, 启用 OSS：只能填写 true 或 false",
+            "advanced, ECI_CREATE_TIMEOUT_SEC, 0, 创建超时时间（秒）：必须大于 0"
+    })
     @WithMockUser(roles = "ADMIN")
-    void deleteResetsRequestedSection() throws Exception {
-        when(eciManagerClient.resetCloudResourceConfigSection("network")).thenReturn(view("vpc-test-1"));
-        when(eciManagerClient.resetCloudResourceConfigSection("oss")).thenReturn(view("vpc-test-1"));
-        when(eciManagerClient.resetCloudResourceConfigSection("advanced")).thenReturn(view("vpc-test-1"));
+    void fieldErrorFromManagerReturns400WithMessage(String section, String key, String value, String message)
+            throws Exception {
+        when(eciManagerClient.saveCloudResourceConfigSection(section, Map.of(key, value)))
+                .thenThrow(new BusinessException(message, HttpStatus.BAD_REQUEST));
 
-        mockMvc.perform(delete(PATH + "/network"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.network.id").value("network"));
-        mockMvc.perform(delete(PATH + "/oss"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.oss.id").value("oss"));
-        mockMvc.perform(delete(PATH + "/advanced"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.advanced.id").value("advanced"));
-
-        verify(eciManagerClient).resetCloudResourceConfigSection("network");
-        verify(eciManagerClient).resetCloudResourceConfigSection("oss");
-        verify(eciManagerClient).resetCloudResourceConfigSection("advanced");
-    }
-
-    @Test
-    @WithMockUser(roles = "ADMIN")
-    void fieldErrorFromManagerReturns400WithMessage() throws Exception {
-        when(eciManagerClient.saveCloudResourceConfigSection("oss", Map.of("ECI_OSS_ENABLED", "yes")))
-                .thenThrow(new BusinessException("启用 OSS：只能填写 true 或 false", HttpStatus.BAD_REQUEST));
-
-        mockMvc.perform(put(PATH + "/oss")
+        mockMvc.perform(put(PATH + "/" + section)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"ECI_OSS_ENABLED":"yes"}
-                                """))
+                        .content("{\"%s\":\"%s\"}".formatted(key, value)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.message").value("启用 OSS：只能填写 true 或 false"));
+                .andExpect(jsonPath("$.message").value(message));
     }
 
-    private static CloudResourceConfigView view(String vpcId) {
+    /** 为每个分组提供一个可验证的字段。 */
+    private static CloudResourceConfigView view(String vpcId, String ossEnabled, String timeout, String source) {
         return new CloudResourceConfigView(
-                new CloudResourceConfigSection("network", "网络", List.of(
-                        new CloudResourceConfigField(
-                                "ECI_VPC_ID", "VPC", "", vpcId, "database", true, "TEXT", "任意文本")
-                )),
-                new CloudResourceConfigSection("oss", "OSS", List.of()),
-                new CloudResourceConfigSection("advanced", "高级", List.of())
+                new CloudResourceConfigSection("network", "网络", List.of(new CloudResourceConfigField(
+                        "ECI_VPC_ID", "VPC", "", vpcId, source, true, "TEXT", "任意文本"))),
+                new CloudResourceConfigSection("oss", "OSS", List.of(new CloudResourceConfigField(
+                        "ECI_OSS_ENABLED", "启用 OSS", "", ossEnabled, source, false, "BOOLEAN", "只能填写 true 或 false"))),
+                new CloudResourceConfigSection("advanced", "高级", List.of(new CloudResourceConfigField(
+                        "ECI_CREATE_TIMEOUT_SEC", "创建超时时间（秒）", "创建超时", timeout, source,
+                        false, "POSITIVE_INTEGER", "必须是大于 0 的整数")))
         );
     }
 }
