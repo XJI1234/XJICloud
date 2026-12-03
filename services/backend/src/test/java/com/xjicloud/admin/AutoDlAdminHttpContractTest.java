@@ -36,7 +36,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
@@ -44,7 +43,6 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -53,9 +51,6 @@ import org.springframework.test.web.servlet.MvcResult;
  * 8081 使用本机假服务，CI 不连真云或真实 eci-manager。
  */
 @ActiveProfiles("autodl-task-defaults")
-@TestPropertySource(properties = {
-        "training.clouds.autodl.gpu-name-set=RTX 4090"
-})
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:autodl-admin-http;MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop",
@@ -163,7 +158,7 @@ class AutoDlAdminHttpContractTest {
         );
 
         assertField(fieldByKey(fields, "imageUuid"), "valid", "database", "image-db-001");
-        assertField(fieldByKey(fields, "gpuNameSet"), "valid", "environment", "RTX 4090");
+        assertField(fieldByKey(fields, "gpuNameSet"), "valid", "configuration-file", "Config File GPU");
         assertField(fieldByKey(fields, "gpuCount"), "valid", "configuration-file", "1");
         assertField(fieldByKey(fields, "cudaVersion"), "valid", "configuration-file", "118");
 
@@ -196,14 +191,14 @@ class AutoDlAdminHttpContractTest {
         assertThat(maxRuntime.path("reason").asText()).isNotBlank();
     }
 
-    /** HTTP 契约中真实缺失值序列化为 null，显式空值仍是空串并保留来源。 */
+    /** HTTP 保留显式空文本，并将真正缺失的属性序列化为 null。 */
     @Test
     @WithMockUser(roles = "ADMIN")
-    void taskDefaultsSerializeMissingAsNullAndExplicitEmptyAsString() throws Exception {
+    void taskDefaultsSerializeMissingAndExplicitEmptyValues() throws Exception {
         MockEnvironment environment = new MockEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource(
-                "test properties",
-                Map.of("training.clouds.autodl.image-uuid", "")
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+                "systemEnvironment",
+                Map.of("TRAINING_CLOUDS_AUTODL_IMAGEUUID", "")
         ));
         SystemConfigRepository repository = mock(SystemConfigRepository.class);
         when(repository.findAllById(any())).thenReturn(List.of());
@@ -223,11 +218,7 @@ class AutoDlAdminHttpContractTest {
         assertThat(imageUuid.path("value").textValue()).isEmpty();
         assertThat(imageUuid.path("status").asText()).isEqualTo("missing");
         assertThat(imageUuid.path("source").asText()).isEqualTo("environment");
-
-        JsonNode maxRuntime = fieldByKey(fields, "maxRuntimeSeconds");
-        assertThat(maxRuntime.path("value").isNull()).isTrue();
-        assertThat(maxRuntime.path("status").asText()).isEqualTo("missing");
-        assertThat(maxRuntime.path("source").asText()).isEqualTo("missing");
+        assertThat(fieldByKey(fields, "maxRuntimeSeconds").path("value").isNull()).isTrue();
     }
 
     /** system_config 显式空值仍显示空值，并保留数据库来源。 */
@@ -320,7 +311,7 @@ class AutoDlAdminHttpContractTest {
         );
         Map<String, String> expectedSources = Map.ofEntries(
                 Map.entry("training.clouds.autodl.image-uuid", "database"),
-                Map.entry("training.clouds.autodl.gpu-name-set", "environment"),
+                Map.entry("training.clouds.autodl.gpu-name-set", "configuration-file"),
                 Map.entry("training.clouds.autodl.gpu-count", "configuration-file"),
                 Map.entry("training.clouds.autodl.cuda-version", "configuration-file"),
                 Map.entry("training.clouds.autodl.cpu-num-from", "configuration-file"),

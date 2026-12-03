@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
 class AutoDlTaskDefaultsServiceTest {
@@ -19,33 +20,40 @@ class AutoDlTaskDefaultsServiceTest {
     @Test
     void missingValueIsNullWhileExplicitEmptyValueKeepsSource() {
         MockEnvironment environment = new MockEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource(
-                "test properties",
-                Map.of("training.clouds.autodl.deployment-type", "")
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+                "systemEnvironment",
+                Map.of(
+                        "TRAINING_CLOUDS_AUTODL_DEPLOYMENT_TYPE", "",
+                        "TRAINING_CLOUDS_AUTODL_GPUNAMESET_0_", "A100",
+                        "TRAINING_CLOUDS_AUTODL_GPUNAMESET_1_", "H100"
+                )
         ));
         SystemConfigRepository repository = mock(SystemConfigRepository.class);
         when(repository.findAllById(any())).thenReturn(List.of());
 
         List<AutoDlTaskDefaultProperty> properties = new AutoDlTaskDefaultsService(environment, repository)
                 .getProperties();
-        AutoDlTaskDefaultProperty maxRuntime = propertyByKey(
-                properties,
-                "training.clouds.autodl.max-runtime-seconds"
-        );
+        AutoDlTaskDefaultProperty imageUuid = propertyByKey(
+                properties, "training.clouds.autodl.image-uuid");
+        AutoDlTaskDefaultProperty gpuNameSet = propertyByKey(
+                properties, "training.clouds.autodl.gpu-name-set");
         AutoDlTaskDefaultProperty deploymentType = propertyByKey(
                 properties,
                 "training.clouds.autodl.deployment-type"
         );
 
-        assertThat(maxRuntime.value()).isNull();
-        assertThat(maxRuntime.status()).isEqualTo("missing");
-        assertThat(maxRuntime.source()).isEqualTo("missing");
+        assertThat(imageUuid.value()).isNull();
+        assertThat(imageUuid.status()).isEqualTo("missing");
+        assertThat(imageUuid.source()).isEqualTo("missing");
+        assertThat(gpuNameSet.value()).isEqualTo(List.of("A100", "H100"));
+        assertThat(gpuNameSet.status()).isEqualTo("valid");
+        assertThat(gpuNameSet.source()).isEqualTo("environment");
         assertThat(deploymentType.value()).isEqualTo("");
         assertThat(deploymentType.status()).isEqualTo("missing");
         assertThat(deploymentType.source()).isEqualTo("environment");
     }
 
-    /** 未识别的属性源不能伪装成环境变量来源。 */
+    /** 未知属性源不能冒充环境变量来源。 */
     @Test
     void unknownPropertySourceIsNotLabeledAsEnvironment() {
         MockEnvironment environment = new MockEnvironment();
@@ -56,12 +64,10 @@ class AutoDlTaskDefaultsServiceTest {
         SystemConfigRepository repository = mock(SystemConfigRepository.class);
         when(repository.findAllById(any())).thenReturn(List.of());
 
-        AutoDlTaskDefaultProperty imageUuid = new AutoDlTaskDefaultsService(environment, repository)
-                .getProperties()
-                .stream()
-                .filter(property -> "training.clouds.autodl.image-uuid".equals(property.key()))
-                .findFirst()
-                .orElseThrow();
+        AutoDlTaskDefaultProperty imageUuid = propertyByKey(
+                new AutoDlTaskDefaultsService(environment, repository).getProperties(),
+                "training.clouds.autodl.image-uuid"
+        );
 
         assertThat(imageUuid.source())
                 .isIn("database", "environment", "configuration-file", "missing")
