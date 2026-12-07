@@ -1,0 +1,47 @@
+[
+  {
+    "object": "images/0001.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 39640,
+    "sha256": "b2258259f21c9393f4fc6622f8d9799c06263d3dbba9963fa6b61ee87707066f",
+    "magic": "ffd8",
+    "dimensions": "512x512",
+    "probe": "alpha=false;corner=#000000;orientation=1"
+  },
+  {
+    "object": "images/0002.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 50766,
+    "sha256": "40ef5d262d6f4c1ee36b30b9cb3b531f7105b39f085e68f275c2e7b98f8557b3",
+    "magic": "ffd8",
+    "dimensions": "451x461",
+    "probe": "gps_tags=8;orientation=1"
+  },
+  {
+    "object": "images/0003.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 1284,
+    "sha256": "0392775f37f1644706e567d07ab483ba466b630e241cf07ab4867a903e30b547",
+    "magic": "ffd8",
+    "dimensions": "12x8",
+    "probe": "gps_tags=8;orientation=1"
+  },
+  {
+    "object": "images/0004.jpg",
+    "contentType": "image/jpeg",
+    "sizeBytes": 1284,
+    "sha256": "0392775f37f1644706e567d07ab483ba466b630e241cf07ab4867a903e30b547",
+    "magic": "ffd8",
+    "dimensions": "12x8",
+    "probe": "gps_tags=8;orientation=1"
+  },
+  {
+    "object": "manifest.json",
+    "contentType": "application/json",
+    "sizeBytes": 459,
+    "sha256": "eb4fbf30617620527dbd22e91b9ea2cceea7359269b3514dea0f9e423466dea7",
+    "magic": "7b",
+    "dimensions": null,
+    "probe": null
+  }
+]

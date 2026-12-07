@@ -9,7 +9,7 @@ import 'submit_dataset.dart';
 final class ResumeDataset {
   const ResumeDataset(this.submit);
   final SubmitDataset submit;
-  Future<Result<TrainingJob>> call(
+  Future<Result<Dataset>> call(
     DatasetCheckpoint state,
     DatasetTicket? ticket,
     int generation,
@@ -25,16 +25,20 @@ final class ResumeDataset {
     if (state.jobId == null) {
       return const Failure(DomainError('dataset_create_uncertain'));
     }
-    final result = await submit.repository.get(state.jobId!, generation);
+    final result = await submit.repository.getDataset(
+      state.projectId,
+      state.jobId!,
+      generation,
+    );
     if (!current() || cancellation.isCancelled) {
       return const Failure(DomainError('cancelled'));
     }
-    if (result is Failure<TrainingJob>) return result;
-    final job = (result as Success<TrainingJob>).value;
-    if (job.projectId != state.projectId) {
+    if (result is Failure<Dataset>) return result;
+    final job = (result as Success<Dataset>).value;
+    if (job.projectId != state.projectId || job.id != state.jobId) {
       return const Failure(DomainError('protocol'));
     }
-    if (job.status != JobStatus.uploading) {
+    if (job.status == DatasetStatus.ready) {
       final next = state.copy(phase: DatasetUploadPhase.completed);
       final saved = await submit.checkpoints.write(next);
       if (saved case Failure<void>(:final error)) return Failure(error);

@@ -1,0 +1,14 @@
+target/
+data/
+.idea/
+*.iml
+application-local.yml
+.env
+*.log
+.classpath
+.project
+.settings/
+
+.venv/
+**/__pycache__/
+*.pyc

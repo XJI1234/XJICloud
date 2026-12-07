@@ -2,7 +2,7 @@
 
 > 给开发者与 AI Agent 的 **当前用户前端知识库**。包级入门见 [apps/web2/README.md](../apps/web2/README.md)；改代码时的硬规则见 [apps/web2/AGENTS.md](../apps/web2/AGENTS.md)。  
 > 全仓后端 / Worker / 部署仍以 [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) 为准。工程规则、验证与 Code Review 以 [TEAM_ENGINEERING.md](./TEAM_ENGINEERING.md) 为准。  
-> **最后更新：** 2026-10-09
+> **最后更新：** 2026-11-24
 
 本文记录的是 **已经落地的** 结构，不是愿景。**`apps/web2` 是当前用户产品面**；`apps/web` 已弃用。同一套 `/api/v1` 后端。UI 为浅色壳 + 暗画布，不是旧版暗色 Twilight Amber。
 
@@ -162,15 +162,19 @@ HTTP 客户端属于 **shared infrastructure**，不是某个 BC 的领域。各
 
 | | |
 |--|--|
-| UL | TrainingJob、归档图片、manifest、SSE |
+| UL | Dataset、TrainingJob、归档图片、manifest、SSE |
 | 实体 | `training-job.entity` |
-| 领域服务 | `dataset-archive.service`（过滤 jpg/png/webp、四位序号、manifest）、`job-policy.service`（能否取消/删除）、`sse-buffer.service` |
+| 领域服务 | `prepare-dataset.usecase`（扫描目录、确认范围/类别规则、转换与汇总）、`dataset-archive.service`（准备后图片、四位序号、manifest）、`job-policy.service`（能否取消/删除）、`sse-buffer.service` |
 | Ports | `TrainingJobRepository`、`JobEventPort`、`ObjectStoragePort` |
-| 应用 | `submit-dataset.usecase`、`job-watch-hub`（进程内订阅，401 时清空） |
-| 适配器 | `xhr-object-storage`（OSS presigned PUT 进度）、`fetch-job-event`（SSE，不能走普通 JSON client） |
+| 应用 | `submit-dataset.usecase`、`start-training.usecase`、`job-watch-hub`（进程内订阅，SSE + 30 秒 REST 快照补漏，401 时清空） |
+| 适配器 | `xhr-object-storage`（OSS presigned PUT 进度）、`fetch-job-event`（SSE，断流后重连，不能走普通 JSON client） |
 | UI | `UploadView`、`DatasetUploadPanel`、`TrainingJobPanel`、`useDatasetTraining` |
 
-归档 **不是** zip。与全仓 AGENT_CONTEXT 第 4 节同一条流水线。PLY 上传不属于本 BC。
+目录预处理在本地完成：支持 JPG、PNG、WebP、HEIF；用户先确认子目录、非图片和非 JPEG 处理规则，JPEG 原样保留，转换结果以 JPEG 归档。上传只发送确认后的归档；归档 **不是** zip。上传完成只把数据集设为 READY；用户点开始训练后才创建本次训练执行并入队；重试复用任务记录，不复用执行。列表按数据集显示，只有附带任务的行参与 SSE 观察。上传可在当前页面会话内暂停：当前文件传完后停止启动下一个文件，继续时从未上传文件接续；关闭页面或切换项目会中止 PUT 并保留 UPLOADING 记录。主动取消上传时先中止 PUT，再删除数据集；删除失败时显示错误并保留记录以便重试。在途 PUT 可能在清理后写入并留下对象。PLY 上传不属于本 BC。
+
+当数据集可开始或重试时，`TrainingJobPanel` 显示云服务选择：阿里云（`ALIYUN`）或 AutoDL（`AUTODL`）。默认阿里云；选择只用于本次提交，提交返回后重置，下一次重试不继承上次选择，可以重新选云。HTTP 适配器将 `{ provider }` 发送到 `POST /api/v1/datasets/{datasetId}/training`。镜像和资源由后端按服务商配置，页面不提供这些选项。
+
+训练任务快照与进度事件都映射 `computeStatus`、`cloudStatus`、`computeStatusReason`、`cancellationPending`、`cleanupPending` 和 `updatedAt`。旧响应缺少取消/清理布尔字段时按 `false` 处理；快照同版本时允许 REST 补全或更新完整任务详情（包括签名下载地址），较旧事件或快照不会覆盖当前任务。版本比较保留 Instant 纳秒精度，并按时区偏移比较时间。终态事件会独立补全 REST 详情；旧请求不覆盖 SSE 终态，后续 REST 轮询重取详情，临时失败后继续轮询恢复。创建等待、实例启动和任务运行状态的原始分类位于 domain policy，展示文案由 presentation 映射到 i18n；取消或资源清理未完成时继续同步，并禁用删除操作，直到清理确认。
 
 ### 6.4 Model-asset（模型资产）
 

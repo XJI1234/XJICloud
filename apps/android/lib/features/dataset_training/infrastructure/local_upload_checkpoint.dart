@@ -98,6 +98,7 @@ final class LocalUploadCheckpoint implements UploadCheckpointPort {
             'contentType': f.source.contentType,
             'sizeBytes': f.source.sizeBytes,
             'fingerprint': f.source.fingerprint,
+            'snapshotExtension': f.archivedName.split('.').last,
           },
       ]);
     }
@@ -140,9 +141,12 @@ final class LocalUploadCheckpoint implements UploadCheckpointPort {
           item['relativeName'] is! String ||
           item['contentType'] is! String ||
           item['sizeBytes'] is! int ||
-          item['fingerprint'] is! String) {
+          item['fingerprint'] is! String ||
+          item['snapshotExtension'] != null &&
+              item['snapshotExtension'] is! String) {
         throw const FormatException('source');
       }
+      final sourceExtension = item['name'].split('.').last.toLowerCase();
       images.add(
         SelectedImage(
           sourceId: item['sourceId'],
@@ -151,6 +155,8 @@ final class LocalUploadCheckpoint implements UploadCheckpointPort {
           contentType: item['contentType'],
           sizeBytes: item['sizeBytes'],
           fingerprint: item['fingerprint'],
+          snapshotExtension:
+              item['snapshotExtension'] as String? ?? sourceExtension,
         ),
       );
     }

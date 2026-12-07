@@ -25,13 +25,14 @@
 | Identity | POST `/auth/register` | `{username,password,displayName?,captchaKey,captchaCode}` |
 | Project | GET/POST `/projects` | 列表；创建 `{name,description}` |
 | Project | PATCH/DELETE `/projects/{projectId}` | 改名/描述；删除 |
-| Dataset | POST `/projects/{projectId}/datasets` | `{name,files:[{archivedName,originalName,contentType,sizeBytes}]}` → `jobId,manifestUploadUrl,uploads[]` |
+| Dataset | POST `/projects/{projectId}/datasets` | `{name,files:[{archivedName,originalName,contentType,sizeBytes}]}` → `datasetId,manifestUploadUrl,uploads[]` |
 | Dataset | PUT `<uploads[].uploadUrl>` | 对应 MIME 原始图片；OSS，不是后端 multipart |
 | Dataset | PUT `<manifestUploadUrl>` | `application/json`，manifest v1；uploads 中也含 manifest，去重只传一次 |
-| Dataset | POST `/projects/{projectId}/datasets/{jobId}/complete` | 仅全部 PUT 成功后调用；返回 JobResponse |
-| Training | GET `/projects/{projectId}/jobs`、GET `/jobs/{jobId}` | 项目任务列表 / 当前快照 |
+| Dataset | POST `/datasets/{datasetId}/complete` | 全部 PUT 成功后调用；返回 READY 数据集，不触发训练 |
+| Dataset | GET `/projects/{projectId}/datasets`、DELETE `/datasets/{datasetId}` | 数据集列表 / 删除数据集及云端对象 |
+| Training | POST `/datasets/{datasetId}/training`、GET `/jobs/{jobId}` | 显式开始或重新训练 / 当前任务快照 |
 | Training | GET `/jobs/{jobId}/events` | 带 Bearer 的 `text/event-stream`，event=progress，data JSON |
-| Training | POST `/jobs/{jobId}/cancel`、DELETE `/jobs/{jobId}` | 取消 / 终态删除；没有用户 retry 接口 |
+| Training | POST `/jobs/{jobId}/cancel` | 停止训练，数据集保留 |
 | Model | GET `/projects/{projectId}/models` | ModelResponse 数组 |
 | Model | POST `/projects/{projectId}/models/upload-sessions` | `{fileName,sizeBytes}` → `sessionId,chunkSizeBytes,receivedBytes,sizeBytes` |
 | Model | GET `/models/upload-sessions/{sessionId}` | 查询已收字节，用服务端位置恢复，不靠本地进度猜测 |
@@ -50,17 +51,17 @@
 
 ## 3. DTO 与状态
 
-`ProjectResponse` 按真实 record 映射；当前工程/最近工程不是后端属性。`ModelResponse` 为 `id,projectId,fileName,format,sizeBytes,version,createdAt,updatedAt`。`JobResponse` 为 `id,projectId,name,status,progress,stage,message,downloadUrl,errorMessage,createdAt,updatedAt`。
+`ProjectResponse` 按真实 record 映射；当前工程/最近工程不是后端属性。`ModelResponse` 为 `id,projectId,fileName,format,sizeBytes,version,createdAt,updatedAt`。`JobResponse` 为 `id,projectId,name,status,progress,stage,message,downloadUrl,errorMessage,createdAt,updatedAt,computeStatus,cloudStatus,computeStatusReason,cancellationPending,cleanupPending`。后五个是 ECI 云生命周期投影：三个 `String` 可空（未知值、空串、null 原样保留，不映射成业务 `status`，不据此推断 pending），两个 `boolean` 非空。旧响应缺字段时 Android 按 null/false 兼容；出现非 null 的错类型（数字、字符串 `"true"`、对象等）按协议失败拒绝，不猜值。三个云状态文本沿用 16384 字符上限，不做 trim 或改写。
 
-状态严格为 `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`；陌生值映射 unknown，不当完成。暂停/等待网络属于本地 UploadSession 状态，不向后端提交虚构的 PAUSED。仅终态可删除任务。
+状态严格为 `PENDING | UPLOADING | QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED`；陌生值映射 unknown，不当完成。暂停/等待网络属于本地 UploadSession 状态，不向后端提交虚构的 PAUSED。取消/删除/观察与 web2 `job-policy.service.ts` 一致：活跃（PENDING/UPLOADING/QUEUED/RUNNING）且 `cancellationPending=false` 才能取消；终态且 `cancellationPending`、`cleanupPending` 都为 false 才能删除；任一 pending 为 true 时继续观察。`cleanupPending=true` 且已接受取消或已终态，才提示“正在清理云端资源”；活动任务仅 `cleanupPending=true` 不提示清理，且仍可取消。FAILED 属于终态，不可取消。
 
-SSE parser 需要增量 UTF-8、半帧缓存、CRLF/LF、多行 data、注释/心跳处理；当前后端无心跳，parser 兼容不代表后端已发送。实际 progress payload 仅 `jobId,status,progress,stage,message`，不含 `downloadUrl/errorMessage`。后端 subscribe 不推初始状态，也无 Last-Event-ID 重放承诺；不能依赖等待首事件才查询。前台立即 GET 并订阅，健康流仍每 15 秒 GET 校正，失败降级 5 秒；用会话代际/观察序号丢弃迟到快照。COMPLETED/FAILED 事件后 GET 完整响应成功再停止，失败保留可重试的快照查询。CANCELLED 停 SSE 但前台有页面订阅者时继续 15 秒 GET，允许 Worker 回写后恢复观察；离页/后台停掉，重新进入必查状态。
+SSE parser 需要增量 UTF-8、半帧缓存、CRLF/LF、多行 data、注释/心跳处理；当前后端无心跳，parser 兼容不代表后端已发送。实际 progress payload 为 `jobId,status,progress,stage,message` 加上同名的 `computeStatus,cloudStatus,computeStatusReason,cancellationPending,cleanupPending` 与可空 `updatedAt`；仍不含 `downloadUrl/errorMessage`。旧服务短 publish 重载会传 null/false：缺 `updatedAt` 的事件保留当前时间，缺字符串字段不覆盖已有云状态，旧帧的 false 默认值可能临时清空 pending 提示，因此终态必须由完整 GET 决定。后端 subscribe 不推初始状态，也无 Last-Event-ID 重放承诺；不能依赖等待首事件才查询。前台立即 GET 并订阅，健康流仍每 15 秒 GET 校正，失败降级 5 秒；用会话代际/观察序号丢弃迟到快照，并在两端 `updatedAt` 都存在时拒绝严格更旧的快照/事件（相等允许补齐信息）。任何终态事件（COMPLETED/FAILED/CANCELLED）都先 GET 完整响应：只有完整快照确认两个 pending 都为 false 才停止观察；仍有 pending 时关闭 SSE、保留 15 秒完整 GET 直到清理收敛，GET 失败保留可重试的快照查询。CANCELLED 不再触发永久轮询：确认无 pending 后同样停止，之后靠离页重进、回前台或主动刷新重新查询；校正到更晚的 RUNNING/QUEUED 时接受服务端状态并恢复一次 SSE。取消返回的完整对象若显示两项 pending 都已归零，客户端不额外触发请求，旧的活动观察最迟在下一次 15 秒校正 GET 后停止（有界延迟）。离页/后台停掉，重新进入必查状态。
 
 ## 4. 图片逻辑归档
 
-不是 ZIP/TAR。系统选择器 → 过滤 JPG/JPEG/PNG/WebP → 按相对目录/文件名稳定排序（同名以选择序号作确定性次序）→ `0001.jpg` 等四位名 → manifest v1 → 每图 PUT + manifest PUT → complete。
+不是 ZIP/TAR。系统选择器 → 过滤 JPG/JPEG、PNG、WebP 与静态 HEIC/HEIF/HIF → 按相对目录/文件名稳定排序（同名以选择序号作确定性次序）→ 本地规范化（JPEG 原字节；PNG/WebP/静态 HEIF 转 JPEG）→ `0001.jpg` 等四位名 → manifest v1 → 每图 PUT + manifest PUT → complete。
 
-Manifest：`{version:1,imageCount:N,files:[{archivedName,originalName,contentType,sizeBytes}]}`。后端归档名正则是 `\\d{4}\\.(jpg|jpeg|png|webp)`，因此客户端明确限制 **1–9999 张**，超出提示拆分；不能仅用 padLeft 产生 10000.jpg 再让服务端拒绝。MIME 与扩展一致，不支持 HEIC 不自动转码，空文件拒绝。
+Manifest：`{version:1,imageCount:N,files:[{archivedName,originalName,contentType,sizeBytes}]}`。后端归档名正则是 `\\d{4}\\.(jpg|jpeg|png|webp)`，因此客户端明确限制 **1–9999 张**，超出提示拆分；不能仅用 padLeft 产生 10000.jpg 再让服务端拒绝。上传对象的 MIME 与扩展一致；Android 会把所有非 JPEG 源规范化为 JPEG，并保留标准 GPS。源无 GPS 时输出不新增，透明 PNG/WebP 拒绝，HEIF 透明区域不保留 alpha；多帧序列、损坏或无法可靠保留 GPS 的图片拒绝。空文件拒绝。
 
 选择器没有目录相对路径时按名称 + 原始选择序号排序，页面展示最终顺序。任务保存同一 manifest 与来源身份，恢复不重新排序重命名。非 seek 来源要受控缓存；大模型/大量图片用流，不能 `readAsBytes` 全量聚合后跨通道。
 
@@ -68,12 +69,12 @@ Manifest：`{version:1,imageCount:N,files:[{archivedName,originalName,contentTyp
 
 ### 图片数据集
 
-1. 上传前保存 userId/projectId/jobId、manifest、每图成功状态与来源授权。签名 URL 仅保留本进程内存，不写普通偏好或日志。
+1. 上传前保存 userId/projectId/数据集 ID、manifest、每图成功状态与来源授权。签名 URL 仅保留本进程内存，不写普通偏好或日志。
 2. 切后台取消当前 PUT，保留“已确认成功”的图片；当前未确认项返回前台从文件头重传同一对象。未带分片协议，不能声称单张图片按字节续传。
-3. 回前台先 GET job。QUEUED/RUNNING/COMPLETED 进入任务跟踪，不重做 complete；UPLOADING 且 URL 和文件仍有效则继续未确认项，最后才 complete。
-4. OSS 403/过期、来源授权丢失或进程重启后 URL 不在内存：说明原因，用户确认取消旧 UPLOADING job 后创建新任务重传。没有刷新 URL/列 OSS 对象的用户 API，不能承诺断电恢复；保留能重新选取的 manifest 草稿。
+3. 回前台查询工程数据集列表，按 ID 查找数据集。READY 视为上传完成，不重做 complete；UPLOADING 且 URL 和文件仍有效则继续未确认项，最后才 complete。
+4. OSS 403/过期、来源授权丢失或进程重启后 URL 不在内存：说明原因，用户确认删除旧 UPLOADING 数据集后创建新数据集重传。没有刷新 URL/列 OSS 对象的用户 API，不能承诺断电恢复；保留能重新选取的 manifest 草稿。
 5. `completeDataset` 仅接受 UPLOADING，**不是幂等**。超时先查询状态；若仍 UPLOADING，受控重试前确保本地所有 PUT 成功。若重试被状态拒绝，再查快照确认实际结果，不盲目重试或生成另一个 job。
-6. 创建 dataset 的 POST 也无 idempotency key。创建响应丢失时刷新工程 jobs，呈现候选任务供用户核对，不靠名称推断身份并自动重复创建。
+6. 创建 dataset 的 POST 无 idempotency key。创建响应丢失时刷新工程数据集，呈现候选供用户核对，不靠名称推断身份并自动重复创建。
 
 ### 模型分片
 

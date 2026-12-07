@@ -8,11 +8,16 @@ final class MutateJob {
   const MutateJob(this.repository);
   final TrainingJobRepository repository;
   Future<Result<TrainingJob>> cancel(TrainingJob job, int generation) =>
-      canCancelJob(job.status)
+      canCancelJob(job)
       ? repository.cancel(job.id, generation)
       : Future.value(const Failure(DomainError('job_state')));
-  Future<Result<void>> delete(TrainingJob job, int generation) =>
-      canDeleteJob(job.status)
-      ? repository.delete(job.id, generation)
+
+  /// Deletes the owning dataset once its current job is clear of cloud work.
+  Future<Result<void>> delete(
+    String datasetId,
+    TrainingJob job,
+    int generation,
+  ) => canDeleteJob(job)
+      ? repository.delete(datasetId, generation)
       : Future.value(const Failure(DomainError('job_state')));
 }

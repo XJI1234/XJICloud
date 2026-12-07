@@ -52,7 +52,8 @@ final class AndroidImageSourceAdapter implements ImageSourcePort {
             value['relativeName'] is! String ||
             value['contentType'] is! String ||
             value['sizeBytes'] is! int ||
-            value['fingerprint'] is! String) {
+            value['fingerprint'] is! String ||
+            value['snapshotExtension'] is! String) {
           throw const DomainError('protocol');
         }
         selected.add(
@@ -63,6 +64,7 @@ final class AndroidImageSourceAdapter implements ImageSourcePort {
             contentType: value['contentType'],
             sizeBytes: value['sizeBytes'],
             fingerprint: value['fingerprint'],
+            snapshotExtension: value['snapshotExtension'],
           ),
         );
       }

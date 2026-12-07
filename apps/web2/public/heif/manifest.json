@@ -1,0 +1,42 @@
+{
+  "abi": 1,
+  "buildId": "portable-libheif-f223c23-de265-1.1.3-emsdk-4.0.15-bridge3",
+  "variant": "portable",
+  "heapMaximumBytes": 1073741824,
+  "codecs": [
+    "hevc"
+  ],
+  "verifiedBitDepths": [
+    8,
+    10,
+    12
+  ],
+  "wasmBytes": 1532772,
+  "sha256": "87375908d9d6c0b077857c215ba981ac43ded48f1f344897ecb3c1475d31d3d4",
+  "sources": [
+    {
+      "name": "emsdk",
+      "version": "4.0.15",
+      "url": "https://codeload.github.com/emscripten-core/emsdk/tar.gz/refs/tags/4.0.15",
+      "sha256": "35be7626493e3bd22860ee2177147f9bca3b6ff871edeab27c5b061a9ed9d23d"
+    },
+    {
+      "name": "libheif",
+      "version": "f223c23c5863cd9e7f29c48438c4da3b308a17aa",
+      "url": "https://codeload.github.com/strukturag/libheif/tar.gz/f223c23c5863cd9e7f29c48438c4da3b308a17aa",
+      "sha256": "7fe6285c9fd2df6a1cd53a8cf8f8e616ec9cf74b50ccc126bee89c294c4062b0"
+    },
+    {
+      "name": "libde265",
+      "version": "1.1.3",
+      "url": "https://codeload.github.com/strukturag/libde265/tar.gz/refs/tags/v1.1.3",
+      "sha256": "189baa08fd6d2dd34db099de411bd6b2e6bd5eb88e81236a3d0fa3826b9715c4"
+    },
+    {
+      "name": "lcms",
+      "version": "2.17",
+      "url": "https://codeload.github.com/mm2/Little-CMS/tar.gz/refs/tags/lcms2.17",
+      "sha256": "6e6f6411db50e85ae8ff7777f01b2da0614aac13b7b9fcbea66dc56a1bc71418"
+    }
+  ]
+}

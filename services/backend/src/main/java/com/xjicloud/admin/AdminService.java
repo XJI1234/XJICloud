@@ -30,6 +30,7 @@ public class AdminService {
     private final TrainingJobRepository trainingJobRepository;
     private final TrainingJobService trainingJobService;
     private final OssStorageService ossStorageService;
+    private final OssAccessCredentialService ossAccessCredentialService;
     private final UserAccountRepository userAccountRepository;
     private final ProjectRepository projectRepository;
 
@@ -40,6 +41,7 @@ public class AdminService {
             TrainingJobRepository trainingJobRepository,
             TrainingJobService trainingJobService,
             OssStorageService ossStorageService,
+            OssAccessCredentialService ossAccessCredentialService,
             UserAccountRepository userAccountRepository,
             ProjectRepository projectRepository
     ) {
@@ -49,6 +51,7 @@ public class AdminService {
         this.trainingJobRepository = trainingJobRepository;
         this.trainingJobService = trainingJobService;
         this.ossStorageService = ossStorageService;
+        this.ossAccessCredentialService = ossAccessCredentialService;
         this.userAccountRepository = userAccountRepository;
         this.projectRepository = projectRepository;
     }
@@ -77,7 +80,10 @@ public class AdminService {
 
     public OssConfigResponse updateOssConfig(UpdateOssConfigRequest request, String updatedBy) {
         ossStorageService.updateConfig(request.config(), updatedBy);
-        return new OssConfigResponse(ossStorageService.getPublicConfig());
+        return new OssConfigResponse(
+                ossStorageService.getPublicConfig(),
+                ossAccessCredentialService.syncCurrentCredential()
+        );
     }
 
     public void testOssConnection() {

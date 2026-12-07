@@ -6,7 +6,6 @@ import { createLocalStorageSessionStore } from '@/features/identity/infrastructu
 import { createLocalWorkspacePersistence } from '@/features/project/infrastructure/repositories/local-workspace.persistence'
 import { logoutUseCase } from '@/features/identity/application/use-cases/auth.usecase'
 import { createHttpModelAssetRepository } from '@/features/model-asset/infrastructure/repositories/http-model-asset.repository'
-import { buildDatasetArchive } from '@/features/dataset-training/domain/services/dataset-archive.service'
 import type { TrainingJobRepository } from '@/features/dataset-training/domain/repositories/training-job.repository'
 import type { JobProgressEvent, TrainingJob } from '@/features/dataset-training/domain/entities/training-job.entity'
 import type { HttpClient } from '@/shared/infrastructure/http-client'
@@ -47,9 +46,5 @@ describe('review regression contracts', () => {
     const repo = createHttpModelAssetRepository({ request } as unknown as HttpClient, cache)
     const [error] = await repo.delete('m1')
     expect(request).toHaveBeenCalledOnce(); expect(error).toBeNull()
-  })
-  it('archive rejects GIF outside the documented contract', () => {
-    const [error, archive] = buildDatasetArchive([new File(['gif'], 'a.gif', { type: 'image/gif' })])
-    expect(error?.code).toBe('DATASET_NO_IMAGES'); expect(archive).toBeNull()
   })
 })
