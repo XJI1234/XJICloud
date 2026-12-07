@@ -80,7 +80,7 @@ Domain error 用稳定码，Infrastructure 将 HTTP/SDK 错误归一化；用户
 |---|---|---|---|
 | Identity | UserSession、CaptchaChallenge | AuthRepository、SessionStore | 登录/注册/验证码；按 JWT exp 到期；401 统一清会话，不发明刷新 token |
 | Project | Project、RecentProject、ProjectId | ProjectRepository、WorkspacePersistence | load/create/update/delete/open；账号隔离、最近最多 5；删当前工程清 workspace |
-| Dataset-training | TrainingJob、DatasetManifest、SelectedImage | TrainingJobRepository、JobEventPort、ObjectStoragePort、UploadCheckpointPort | prepare/submit/resume/watch/cancel/delete；过滤格式、稳定排序、四位归档；服务端状态与本地暂停分开 |
+| Dataset-training | TrainingJob、DatasetManifest、SelectedImage | TrainingJobRepository、JobEventPort、ObjectStoragePort、UploadCheckpointPort | prepare/submit/resume/watch/cancel/delete；过滤格式、稳定排序、四位归档；服务端状态与本地暂停分开；ECI 云状态与两项 pending 只做投影，取消/删除/观察按 web2 策略判定 |
 | Model-asset | ModelAsset、ModelRevision、UploadSession、LocalModelRef | ModelAssetRepository、ModelCachePort、LocalFilePort | 模型列表/顺序分片上传/下载/删缓存；2GB 是协议上限，不是设备可渲染保证 |
 | Viewer | ModelSource、ViewerCapabilities | ModelSourcePort、ViewerEnginePort | open/cancel/close/相机；一活动场景，候选失败保留旧模型，旧请求不能覆盖新请求 |
 
@@ -94,7 +94,7 @@ Provider 返回的文件可能不可 seek、无真实路径、来自云盘。选
 - 401 或 exp 到期只触发一次 session coordinator；取消传输、关闭 SSE、失效旧回调、关闭 viewer，返回登录。API 故障/断网不直接当成 401。
 - 上传固定绑定开始时的 userId/projectId，过程中切换当前工程不改变任务归属。删除含活动上传的工程先停止本地传输并确认；失败显示后端原意，不假成功。
 - inactive 可能只是系统选择器/权限框遮挡；进入 paused/hidden 才暂停网络发送。返回 resumed 查询任务/分片会话，不能直接重建任务。首版不启前台服务/后台上传。
-- SSE 是前台通知通道，无初始快照或重放保证。回前台 GET 当前状态并启动订阅；即使 SSE 健康仍每 15 秒 GET 校正，连接失败改为可取消的 5 秒轮询，后台停止。用会话代际和本地观察序号防止迟到 GET 覆盖已收到的更新；收到 COMPLETED/FAILED 后再 GET 完整 JobResponse（SSE 没有产物链接/详细错误）才停止观察。CANCELLED 关闭 SSE 但在页面仍有订阅者且前台时保留 15 秒快照校正，允许 Worker 后续回写 RUNNING/COMPLETED。任务页与主页共享按 jobId 去重的 watcher。
+- SSE 是前台通知通道，无初始快照或重放保证。回前台 GET 当前状态并启动订阅；即使 SSE 健康仍每 15 秒 GET 校正，连接失败改为可取消的 5 秒轮询，后台停止。用会话代际和本地观察序号防止迟到 GET 覆盖已收到的更新，并在两端 `updatedAt` 都存在时丢弃严格更旧的快照/事件。任何终态事件（COMPLETED/FAILED/CANCELLED）都要再 GET 完整 JobResponse（SSE 没有产物链接/详细错误）；只有完整快照确认 `cancellationPending` 与 `cleanupPending` 都为 false 才停止观察。终态但仍有 pending 时关闭 SSE、保留 15 秒完整 GET 直到云清理收敛；CANCELLED 不再永久轮询，校正到更晚的 RUNNING/QUEUED 时接受并恢复一次 SSE。任务页与主页共享按 jobId 去重的 watcher。
 - 训练已入队后 App 退出不影响服务端。取消 RUNNING 不保证立刻中断 Worker，后端仍可能回写完成；UI 必须重新读取实际状态。
 - 缓存按 userId/modelId/updatedAt/sizeBytes 建修订键；`.part` 成功后原子改名，落盘大小校验、取消清理、磁盘配额/LRU；正在被 viewer/上传使用的文件有 lease，不被清理。
 - 云端 viewer-config 旧视角缺少坐标元数据，首版自动取景，不套未知姿态，不覆写服务端配置。

@@ -18,6 +18,7 @@ const workspace = useProjectWorkspace()
 
 const projects = ref<Project[]>([])
 const activeTab = ref<UploadTab>('dataset')
+const trainingPanel = ref<InstanceType<typeof TrainingJobPanel> | null>(null)
 const errorMessage = ref('')
 const activeProjectId = ref<string | null>(workspace.activeProjectId())
 const activeProject = computed(() => projects.value.find((project) => project.id === activeProjectId.value) ?? null)
@@ -52,9 +53,9 @@ onMounted(async () => {
 
       <section v-if="activeTab === 'dataset'" class="upload-tab-panel">
         <p class="upload-tab-hint">{{ t('upload.datasetHint', { name: activeProject?.name || t('upload.noProjectOpen') }) }}</p>
-        <DatasetUploadPanel v-if="activeProjectId" :project-id="activeProjectId" />
+        <DatasetUploadPanel v-if="activeProjectId" :project-id="activeProjectId" @changed="trainingPanel?.refresh()" />
         <p v-else class="upload-empty-text">{{ t('upload.openProjectFirst') }}</p>
-        <TrainingJobPanel :project-id="activeProjectId" />
+        <TrainingJobPanel ref="trainingPanel" :project-id="activeProjectId" />
       </section>
 
       <section v-else class="upload-tab-panel">

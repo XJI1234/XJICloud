@@ -1,0 +1,6 @@
+BEGIN;
+
+ALTER TABLE training_jobs
+    ADD COLUMN IF NOT EXISTS provider varchar(32) NOT NULL DEFAULT 'ALIYUN';
+
+COMMIT;

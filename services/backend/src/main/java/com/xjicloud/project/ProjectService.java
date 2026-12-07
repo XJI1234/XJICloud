@@ -3,6 +3,10 @@ package com.xjicloud.project;
 import com.xjicloud.auth.UserAccount;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.job.DatasetAssetRepository;
+import com.xjicloud.job.DatasetRepository;
+import com.xjicloud.job.Dataset;
+import com.xjicloud.job.DatasetService;
+import com.xjicloud.oss.OssStorageService;
 import com.xjicloud.job.TrainingJob;
 import com.xjicloud.job.TrainingJobRepository;
 import com.xjicloud.model.LocalFileStoreService;
@@ -29,6 +33,8 @@ public class ProjectService {
     private final ViewerConfigRepository viewerConfigRepository;
     private final TrainingJobRepository trainingJobRepository;
     private final DatasetAssetRepository datasetAssetRepository;
+    private final DatasetRepository datasetRepository;
+    private final OssStorageService ossStorageService;
     private final LocalFileStoreService localFileStoreService;
     private final ModelUploadSessionService modelUploadSessionService;
 
@@ -38,6 +44,8 @@ public class ProjectService {
             ViewerConfigRepository viewerConfigRepository,
             TrainingJobRepository trainingJobRepository,
             DatasetAssetRepository datasetAssetRepository,
+            DatasetRepository datasetRepository,
+            OssStorageService ossStorageService,
             LocalFileStoreService localFileStoreService,
             ModelUploadSessionService modelUploadSessionService
     ) {
@@ -46,6 +54,8 @@ public class ProjectService {
         this.viewerConfigRepository = viewerConfigRepository;
         this.trainingJobRepository = trainingJobRepository;
         this.datasetAssetRepository = datasetAssetRepository;
+        this.datasetRepository = datasetRepository;
+        this.ossStorageService = ossStorageService;
         this.localFileStoreService = localFileStoreService;
         this.modelUploadSessionService = modelUploadSessionService;
     }
@@ -83,16 +93,23 @@ public class ProjectService {
         return toResponse(project);
     }
 
-    /**
-     * 删除工程：级联清理模型、viewer 配置、训练任务、数据集记录与磁盘文件。
-     *
-     * FIXME(H1): GPU Worker 取消/停任务与 OSS 级联删除的落地形态尚未确认，当前不停止
-     * Redis 队列中的任务、不中断 RUNNING Worker、也不删除 OSS 上 datasets/outputs。
-     * 待 GPU 任务生命周期确定后再补齐。
-     */
+    /** 删除工程前确认训练已收敛并清理云端前缀。 */
     @Transactional
     public void deleteProject(UserAccount user, UUID projectId) {
-        Project project = requireOwnedProject(user, projectId);
+        Project project = requireOwnedProjectForUpdate(user, projectId);
+        List<Dataset> datasets = datasetRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
+        for (Dataset dataset : datasets) datasetRepository.findForUpdate(dataset.id);
+        List<TrainingJob> jobs = trainingJobRepository.findForUpdateByProjectId(projectId);
+        for (TrainingJob job : jobs) {
+            DatasetService.requireDeletable(job);
+        }
+        try {
+            ossStorageService.deletePrefix("projects/" + projectId + "/");
+        } catch (RuntimeException ex) {
+            throw new BusinessException("云端数据清理失败，请重试", HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        for (Dataset dataset : datasets) datasetAssetRepository.deleteByDatasetId(dataset.id);
+        datasetRepository.deleteAll(datasets);
 
         List<ModelAsset> models = modelAssetRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
         for (ModelAsset model : models) {
@@ -100,10 +117,6 @@ public class ProjectService {
         }
         modelAssetRepository.deleteByProjectId(projectId);
 
-        List<TrainingJob> jobs = trainingJobRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
-        for (TrainingJob job : jobs) {
-            datasetAssetRepository.deleteByJobId(job.getId());
-        }
         trainingJobRepository.deleteByProjectId(projectId);
 
         // Disk cleanup runs after DB commit (see afterCommit registration below).
@@ -124,6 +137,16 @@ public class ProjectService {
                 modelUploadSessionService.deleteSessionsForProject(user.getId(), project.getId());
             }
         });
+    }
+
+    /** Locks a project to serialize dataset creation with project deletion. */
+    public Project requireOwnedProjectForUpdate(UserAccount user, UUID projectId) {
+        Project project = projectRepository.findForUpdate(projectId)
+                .orElseThrow(() -> new BusinessException("项目不存在", HttpStatus.NOT_FOUND));
+        if (!project.getOwnerId().equals(user.getId())) {
+            throw new BusinessException("无权访问该项目", HttpStatus.FORBIDDEN);
+        }
+        return project;
     }
 
     public Project requireOwnedProject(UserAccount user, UUID projectId) {

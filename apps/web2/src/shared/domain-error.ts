@@ -9,6 +9,18 @@ export type DomainErrorCode =
   | 'AUTH_CAPTCHA_LOAD_FAILED'
   | 'AUTH_UNAUTHORIZED'
   | 'DATASET_NO_IMAGES'
+  | 'DATASET_PATH_UNAVAILABLE'
+  | 'DATASET_RULES_REQUIRED'
+  | 'DATASET_MANUAL_REQUIRED'
+  | 'DATASET_TOO_MANY_IMAGES'
+  | 'DATASET_CONVERSION_UNAVAILABLE'
+  | 'DATASET_CONVERSION_FAILED'
+  | 'DATASET_CONVERSION_METADATA_FAILED'
+  | 'DATASET_CONVERSION_UNSUPPORTED'
+  | 'DATASET_CONVERSION_RESOURCE_LIMIT'
+  | 'DATASET_CONVERSION_DECODE_FAILED'
+  | 'DATASET_CONVERSION_ENCODE_FAILED'
+  | 'DATASET_CONVERSION_OUTPUT_NOT_JPEG'
   | 'DATASET_MISSING_UPLOAD_URL'
   | 'JOB_CANNOT_CANCEL'
   | 'JOB_CANNOT_DELETE'
@@ -51,14 +63,4 @@ export class DomainError extends Error {
     this.status = options?.status
     this.details = options?.details
   }
-}
-
-export function toDomainError(error: unknown): DomainError {
-  if (error instanceof DomainError) {
-    return error
-  }
-  if (error instanceof Error) {
-    return new DomainError('UNKNOWN', error.message)
-  }
-  return new DomainError('UNKNOWN', String(error))
 }

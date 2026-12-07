@@ -1,0 +1,15 @@
+# Upload residuals
+checkpoint=false
+part_files=false
+snapshot_files=false
+
+# After transparent PNG/WebP rejection
+object_count=5
+
+# After Dataset deletion
+dataset_count=0
+object_count=0
+
+# After Project deletion
+project_present=false
+object_count=0

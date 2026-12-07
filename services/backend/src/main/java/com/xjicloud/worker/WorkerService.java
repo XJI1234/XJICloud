@@ -3,19 +3,10 @@ package com.xjicloud.worker;
 import com.xjicloud.auth.JwtService;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.WorkerProperties;
-import com.xjicloud.job.DatasetAsset;
-import com.xjicloud.job.DatasetAssetRepository;
-import com.xjicloud.job.JobStatus;
-import com.xjicloud.job.TrainingJob;
-import com.xjicloud.job.TrainingJobRepository;
-import com.xjicloud.job.TrainingJobService;
-import com.xjicloud.oss.OssStorageService;
-import com.xjicloud.queue.RedisQueueService;
 import com.xjicloud.worker.dto.JobCompleteRequest;
 import com.xjicloud.worker.dto.JobFailRequest;
 import com.xjicloud.worker.dto.JobProgressRequest;
 import com.xjicloud.worker.dto.WorkerHeartbeatRequest;
-import com.xjicloud.worker.dto.WorkerImageItem;
 import com.xjicloud.worker.dto.WorkerJobPayload;
 import com.xjicloud.worker.dto.WorkerRegisterRequest;
 import com.xjicloud.worker.dto.WorkerRegisterResponse;
@@ -33,30 +24,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class WorkerService {
 
     private final WorkerNodeRepository workerNodeRepository;
-    private final TrainingJobRepository trainingJobRepository;
-    private final DatasetAssetRepository datasetAssetRepository;
-    private final TrainingJobService trainingJobService;
-    private final OssStorageService ossStorageService;
-    private final RedisQueueService redisQueueService;
     private final JwtService jwtService;
     private final WorkerProperties workerProperties;
 
     public WorkerService(
             WorkerNodeRepository workerNodeRepository,
-            TrainingJobRepository trainingJobRepository,
-            DatasetAssetRepository datasetAssetRepository,
-            TrainingJobService trainingJobService,
-            OssStorageService ossStorageService,
-            RedisQueueService redisQueueService,
             JwtService jwtService,
             WorkerProperties workerProperties
     ) {
         this.workerNodeRepository = workerNodeRepository;
-        this.trainingJobRepository = trainingJobRepository;
-        this.datasetAssetRepository = datasetAssetRepository;
-        this.trainingJobService = trainingJobService;
-        this.ossStorageService = ossStorageService;
-        this.redisQueueService = redisQueueService;
         this.jwtService = jwtService;
         this.workerProperties = workerProperties;
     }
@@ -92,53 +68,25 @@ public class WorkerService {
     @Transactional
     public WorkerJobPayload pollNextJob(WorkerNode worker) {
         heartbeat(worker, new WorkerHeartbeatRequest(worker.getGpuInfo()));
-        if (worker.getStatus() == WorkerStatus.BUSY && worker.getCurrentJobId() != null) {
-            return buildPayload(worker.getCurrentJobId());
-        }
-
-        for (int attempt = 0; attempt < 5; attempt++) {
-            UUID jobId = redisQueueService.dequeueBlocking(workerProperties.pollTimeoutSec());
-            if (jobId == null) {
-                return null;
-            }
-
-            TrainingJob job = trainingJobRepository.findById(jobId).orElse(null);
-            if (job == null || job.getStatus() == JobStatus.CANCELLED) {
-                continue;
-            }
-
-            worker.setStatus(WorkerStatus.BUSY);
-            worker.setCurrentJobId(jobId);
-            workerNodeRepository.save(worker);
-
-            trainingJobService.markRunning(jobId, worker.getId());
-            return buildPayload(jobId);
-        }
+        worker.setStatus(WorkerStatus.IDLE);
+        worker.setCurrentJobId(null);
+        workerNodeRepository.save(worker);
         return null;
     }
 
     @Transactional
     public void reportProgress(WorkerNode worker, UUID jobId, JobProgressRequest request) {
-        requireWorkerJob(worker, jobId);
-        trainingJobService.updateProgress(jobId, JobStatus.RUNNING, request.percent(), request.stage(), request.message());
+        throw legacyTrainingDisabled();
     }
 
-    /**
-     * FIXME(H2): 与 TrainingJobService.cancelJob 同源问题——任务已被用户/管理员取消后，
-     * 此处仍会 markCompleted 覆盖终态。待 Worker 中断协议确认后再拦截。
-     */
     @Transactional
     public void completeJob(WorkerNode worker, UUID jobId, JobCompleteRequest request) {
-        requireWorkerJob(worker, jobId);
-        trainingJobService.markCompleted(jobId, request.outputOssKey());
-        releaseWorker(worker);
+        throw legacyTrainingDisabled();
     }
 
     @Transactional
     public void failJob(WorkerNode worker, UUID jobId, JobFailRequest request) {
-        requireWorkerJob(worker, jobId);
-        trainingJobService.markFailed(jobId, request.errorMessage());
-        releaseWorker(worker);
+        throw legacyTrainingDisabled();
     }
 
     public List<WorkerResponse> listWorkers() {
@@ -168,48 +116,14 @@ public class WorkerService {
         }
     }
 
-    private WorkerJobPayload buildPayload(UUID jobId) {
-        TrainingJob job = trainingJobRepository.findById(jobId)
-                .orElseThrow(() -> new BusinessException("任务不存在", HttpStatus.NOT_FOUND));
-        List<WorkerImageItem> images = datasetAssetRepository.findByJobIdOrderByFileNameAsc(jobId).stream()
-                .map(this::toImageItem)
-                .toList();
-        String outputKey = job.getOutputOssKey() != null
-                ? job.getOutputOssKey()
-                : ossStorageService.buildOutputKey(jobId);
-        return new WorkerJobPayload(
-                jobId,
-                job.getInputOssPrefix(),
-                images,
-                ossStorageService.presignPutUrl(outputKey, "application/octet-stream"),
-                outputKey
-        );
-    }
-
-    private WorkerImageItem toImageItem(DatasetAsset asset) {
-        return new WorkerImageItem(
-                asset.getFileName(),
-                asset.getOssKey(),
-                ossStorageService.presignGetUrl(asset.getOssKey())
-        );
-    }
-
-    private void requireWorkerJob(WorkerNode worker, UUID jobId) {
-        if (worker.getCurrentJobId() == null || !worker.getCurrentJobId().equals(jobId)) {
-            throw new BusinessException("Worker 未绑定该任务", HttpStatus.FORBIDDEN);
-        }
-    }
-
-    private void releaseWorker(WorkerNode worker) {
-        worker.setStatus(WorkerStatus.IDLE);
-        worker.setCurrentJobId(null);
-        workerNodeRepository.save(worker);
-    }
-
     private void validateSharedSecret(String sharedSecret) {
         if (sharedSecret == null || !sharedSecret.equals(workerProperties.sharedSecret())) {
             throw new BusinessException("Worker 密钥无效", HttpStatus.UNAUTHORIZED);
         }
+    }
+
+    private BusinessException legacyTrainingDisabled() {
+        return new BusinessException("旧版 Worker 训练接口已停用", HttpStatus.GONE);
     }
 
     private WorkerResponse toResponse(WorkerNode worker) {

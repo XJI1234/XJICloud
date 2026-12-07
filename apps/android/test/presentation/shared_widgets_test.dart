@@ -155,7 +155,7 @@ void main() {
     expect(chosen, UploadChoice.model);
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('上传图片并训练'));
+    await tester.tap(find.text('上传图片'));
     await tester.pumpAndSettle();
     expect(chosen, UploadChoice.images);
     await tester.tap(find.text('Open'));

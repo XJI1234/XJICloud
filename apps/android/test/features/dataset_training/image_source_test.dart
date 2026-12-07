@@ -31,6 +31,7 @@ void main() {
                   'contentType': 'image/jpeg',
                   'sizeBytes': 2,
                   'fingerprint': 'hash',
+                  'snapshotExtension': 'jpg',
                 },
               ],
               'directories' => {'sources': root.path},

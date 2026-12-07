@@ -22,12 +22,18 @@ abstract interface class TrainingJobRepository {
     DatasetManifest manifest,
     int generation,
   );
-  Future<Result<TrainingJob>> complete(
+  Future<Result<Dataset>> complete(
     String projectId,
     String jobId,
     int generation,
   );
-  Future<Result<List<TrainingJob>>> list(String projectId, int generation);
+  Future<Result<List<Dataset>>> list(String projectId, int generation);
+  Future<Result<Dataset>> getDataset(
+    String projectId,
+    String datasetId,
+    int generation,
+  );
+  Future<Result<TrainingJob>> startTraining(String datasetId, int generation);
   Future<Result<TrainingJob>> get(String jobId, int generation);
   Future<Result<TrainingJob>> cancel(String jobId, int generation);
   Future<Result<void>> delete(String jobId, int generation);
