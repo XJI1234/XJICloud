@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "framework": "vue",
+  "version": "0.2.2-preview.3",
+  "attachedRelease": "v0.2.2",
+  "sourceCommit": "7746e81a9f5d5b6b1d919170ad893d128999324f",
+  "sdkSourceCommit": "372401c3f4abf3a5a5eb095d4a799c406c5c5c6c",
+  "sdkArchiveSha256": "8884f6475ca282b6902d30290c5ff493411cfc2ac5a66c02f47de717bc0c22b6",
+  "sdkTarballSha256": "24459b44b904d4bba46576d887e15400a471a7767a59908516d8349d8b94f20e",
+  "files": [
+    {
+      "path": ".gitattributes",
+      "sha256": "8138dea9d927796e02e906f2f9d2d2eba863274d710b61900dbd3696ece3947c"
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "a30f2a1e36230b4f9486b6efca23d4d88baad2f774c565c07692a1a5cbd34b9f"
+    },
+    {
+      "path": "README.md",
+      "sha256": "bcc858f5477aeba0c7d57894c378976022009f965330572e9a9df7cd00e61376"
+    },
+    {
+      "path": "index.html",
+      "sha256": "7799d63c40cf89fdbfeb4140f0457c002bd53285b2d6fdac80b9608cbd9e0b84"
+    },
+    {
+      "path": "package.json",
+      "sha256": "d2aee5b161901465392e3ddf3ae7d039b2ac125cd018b2775366b766c92de75c"
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "sha256": "7022f867c59384945be1acf63216f73669f7938c6bebf56bf593d2c5f5997a2d"
+    },
+    {
+      "path": "scripts/copy-sdk-assets.mjs",
+      "sha256": "bdfcb1e0124daeacbab9f64013f7f591f8422249cbba077d6c097fedbc622131"
+    },
+    {
+      "path": "src/App.vue",
+      "sha256": "8ac1da2241cc0c488263aea4e2b548cc1aebf1494da71f37d4a067c4870d8742"
+    },
+    {
+      "path": "src/main.ts",
+      "sha256": "ab39b876f3d318b3caf6104de46c63ab5444b6fcd3570b00bec2981eba49b6e2"
+    },
+    {
+      "path": "src/style.css",
+      "sha256": "4979de29e0b689bf976098d3ae0b1c69267d4de3d69221b853b00c270810975d"
+    },
+    {
+      "path": "src/viewer.test.ts",
+      "sha256": "5693dbde967b0c97ed476fe17b15cb0c94e62f71d816f8ccb30924d4a3cb2bb1"
+    },
+    {
+      "path": "src/viewer.ts",
+      "sha256": "02ddf6daaff3d1a787b1438cc3b269980789346089ebee532e50581b0ff6ef21"
+    },
+    {
+      "path": "tsconfig.json",
+      "sha256": "58830e1f7be62b3aefb0508cc1ade39aaf8acca769d3a4b93e6a7989b307965e"
+    },
+    {
+      "path": "vendor/native3dgs-web-0.2.2-preview.3.tgz",
+      "sha256": "24459b44b904d4bba46576d887e15400a471a7767a59908516d8349d8b94f20e"
+    },
+    {
+      "path": "vite.config.ts",
+      "sha256": "7170a8cd69db1e351694634cacb037b4fdec89c0d07dc3a40920ee3f2884f3e8"
+    }
+  ]
+}

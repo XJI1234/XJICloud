@@ -31,6 +31,7 @@ class BackendDeploymentTest(unittest.TestCase):
         config.set_value(self.valid, "xjicloud.admin.default-password", "test-only-admin-password")
         config.set_value(self.valid, "xjicloud.jwt.secret", "test-only-jwt-secret-at-least-32-characters")
         config.set_value(self.valid, "xjicloud.worker.shared-secret", "test-only-worker-secret-at-least-24-characters")
+        config.set_value(self.valid, "xjicloud.eci-manager.api-key", "test-manager-key-at-least-32-characters")
         config.set_value(self.valid, "xjicloud.storage.root", str(self.root / "data"))
 
     def run_script(self, *args, inputs="", success=True):
@@ -109,6 +110,9 @@ class BackendDeploymentTest(unittest.TestCase):
         jar_dir = self.root / "services/backend/target"
         jar_dir.mkdir(parents=True)
         (jar_dir / "xjicloud-backend-1.0.0.jar").write_text("new artifact")
+        manager_jar_dir = self.root / "eci-manager/target"
+        manager_jar_dir.mkdir(parents=True)
+        (manager_jar_dir / "eci-manager-1.0.0.jar").write_text("manager artifact")
         self.install_dir = self.root / "jar"
         self.install_dir.mkdir()
         self.old_jar = self.install_dir / "xjicloud-backend-1.0.0.jar"
@@ -201,7 +205,7 @@ class BackendDeploymentTest(unittest.TestCase):
         self.prepare_install()
         (self.installed / "application-prod.yml").unlink()
         self.old_jar.unlink()
-        self.run_script("--skip-build", "--no-systemd", inputs=self.answers({}, {
+        self.run_script("--mode", "local", "--skip-build", "--no-systemd", inputs=self.answers({}, {
             "spring.datasource.password": "test-only-database-password",
             "xjicloud.admin.default-password": "test-only-admin-password",
             "xjicloud.storage.root": str(self.root / "data")}))

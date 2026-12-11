@@ -112,6 +112,19 @@ class BootstrapScriptContractTest {
     }
 
     @Test
+    void trainingScriptsUseImageVirtualEnvironmentEvenWhenLoginShellChangedPath() throws Exception {
+        Path bin = Files.createDirectories(tempDir.resolve(".venv/bin"));
+        Path python = bin.resolve("python");
+        Files.writeString(python, "#!/bin/sh\necho image-python-selected\n");
+        assertThat(python.toFile().setExecutable(true)).isTrue();
+        writeTrainingScriptsWithPly(TRAIN_OK, "current-ply");
+        Files.writeString(scripts.resolve("prepare_building.sh"), "#!/bin/bash\npython\n");
+        ProcessResult result = runBootstrap();
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.output()).contains("image-python-selected");
+    }
+
+    @Test
     void failedTrainingStillUploadsTheDiagnosticPlyButFailsWithoutACompletionMarker() throws Exception {
         writeStalePly("exports/job-contract.ply");
         writeTrainingScriptsWithPly(TRAIN_FAILED, "diagnostic-ply");

@@ -370,6 +370,9 @@ public class LifecycleActionService {
         action.setUpdatedAt(now);
         instanceRepository.save(instance);
         repository.save(action);
+        if (instance.getTaskId() != null) {
+            requestDelete(instance.getId(), now);
+        }
     }
 
     @Transactional

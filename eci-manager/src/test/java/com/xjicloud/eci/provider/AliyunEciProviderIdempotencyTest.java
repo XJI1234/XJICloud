@@ -95,6 +95,7 @@ class AliyunEciProviderIdempotencyTest {
         assertCreateKind("InvalidParameter", CloudOperationKind.REJECTED);
         assertCreateKind("Forbidden.RAM", CloudOperationKind.REJECTED);
         assertCreateKind("QuotaExceeded", CloudOperationKind.REJECTED);
+        assertCreateKind("OperationDenied.NoStock", CloudOperationKind.REJECTED);
     }
 
     @Test

@@ -144,6 +144,7 @@ public class LifecycleActionProcessor {
 
     private void requestCloudCreate(
             LifecycleActionEntity action, UUID leaseToken, EciInstanceEntity instance) {
+        boolean priorCreateMayHaveSucceeded = action.getCreateCallStartedAt() != null || action.getAttemptCount() > 0;
         if (instance.getStatus() == com.xjicloud.eci.instance.InstanceStatus.STOPPING
                 || instance.getStatus() == com.xjicloud.eci.instance.InstanceStatus.TERMINATED) {
             if (action.getCreateCallStartedAt() == null) {
@@ -155,7 +156,11 @@ public class LifecycleActionProcessor {
         try {
             spec = createSpec(instance);
         } catch (Exception exception) {
-            actionService.failCreate(action.getId(), leaseToken, messageOf(exception));
+            if (priorCreateMayHaveSucceeded) {
+                actionService.retryCreate(action.getId(), leaseToken, messageOf(exception));
+            } else {
+                actionService.failCreate(action.getId(), leaseToken, messageOf(exception));
+            }
             return;
         }
         try {
@@ -165,7 +170,7 @@ public class LifecycleActionProcessor {
             String cloudId = providerFor(instance).create(spec, action.getClientToken());
             actionService.acceptCreate(action.getId(), leaseToken, cloudId);
         } catch (CloudOperationException exception) {
-            if (exception.kind() == CloudOperationKind.REJECTED) {
+            if (exception.kind() == CloudOperationKind.REJECTED && !priorCreateMayHaveSucceeded) {
                 actionService.failCreate(action.getId(), leaseToken, messageOf(exception));
             } else {
                 actionService.retryCreate(action.getId(), leaseToken, messageOf(exception));

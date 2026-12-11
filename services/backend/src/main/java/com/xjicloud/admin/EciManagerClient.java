@@ -51,6 +51,15 @@ public class EciManagerClient {
                 .body(String.class));
     }
 
+    public EciManagerTaskResponse getTaskByClientRequestId(String clientRequestId) {
+        requireApiKey();
+        return exchangeTask(() -> restClient.get()
+                .uri(builder -> builder.path("/api/v1/eci/tasks/by-client-request-id")
+                        .queryParam("clientRequestId", clientRequestId).build())
+                .header("X-Api-Key", properties.apiKey().trim())
+                .retrieve().body(String.class));
+    }
+
     public EciManagerTaskResponse cancelTask(UUID taskId) {
         requireApiKey();
         return exchangeTask(() -> restClient.post()

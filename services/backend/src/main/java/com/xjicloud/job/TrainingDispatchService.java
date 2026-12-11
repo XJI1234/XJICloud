@@ -2,7 +2,10 @@ package com.xjicloud.job;
 import com.xjicloud.admin.EciManagerClient;
 import com.xjicloud.admin.EciManagerTaskRequest;
 import com.xjicloud.admin.EciManagerTaskResponse;
+import com.xjicloud.admin.TrainingSettingsService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.config.EciManagerProperties;
+import com.xjicloud.common.BusinessException;
 import com.xjicloud.oss.OssStorageService;
 import com.xjicloud.queue.RedisQueueService;
 import com.xjicloud.sse.JobProgressSseService;
@@ -19,6 +22,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.core.io.Resource;
@@ -46,6 +50,14 @@ public class TrainingDispatchService {
     private final ResourceLoader resources;
     private final TransactionTemplate tx;
     private final TrainingCloudDefaultsReader cloudDefaults;
+    private final ObjectMapper snapshotMapper = new ObjectMapper();
+    private TrainingSettingsService trainingSettingsService;
+    private TrainingSettingsService settingsOverride;
+    @Autowired(required = false)
+    public void configureTrainingSettings(TrainingSettingsService service) { this.trainingSettingsService = service; }
+    void setTrainingSettingsService(TrainingSettingsService service) { this.settingsOverride = service; }
+    @Value("${training.clouds.autodl.max-steps:15000}")
+    private int autodlMaxSteps = 15000;
     @Autowired
     public TrainingDispatchService(TrainingJobRepository jobs, DatasetAssetRepository assets,
             RedisQueueService queue, EciManagerClient eci, OssStorageService oss,
@@ -105,16 +117,24 @@ public class TrainingDispatchService {
             List<String> inputs = assets.findByDatasetIdOrderByFileNameAsc(job.getDatasetId()).stream().map(DatasetAsset::getOssKey).toList();
             TrainingProvider provider = job.getProvider() == null ? TrainingProvider.ALIYUN : job.getProvider();
             return new DispatchClaim(id, job.getDispatchAttempt(), job.getClientRequestId(), token, inputs, output,
-                    previousRequestSentAt, provider);
+                    previousRequestSentAt, provider, job.getDispatchRequestSnapshot());
         });
         if (claim == null) return;
+        if (claim.previousRequestSentAt() != null && claim.requestSnapshot() == null) {
+            reconcileLegacyRequest(claim);
+            return;
+        }
         List<String> args;
         try {
+            if (claim.requestSnapshot() != null) {
+                args = List.of();
+            } else {
             Resource resource = resources.getResource("classpath:3dgs-bootstrap.py");
             if (!resource.exists() || !resource.isReadable()) throw new IllegalStateException("3DGS bootstrap resource is unavailable");
             try (var input = resource.getInputStream()) {
                 String encoded = Base64.getEncoder().encodeToString(input.readAllBytes());
                 args = List.of("shell", "python3 -c 'import base64; exec(base64.b64decode(\"" + encoded + "\").decode())'");
+            }
             }
         } catch (IOException | RuntimeException ex) {
             log.warn("Unable to load 3DGS bootstrap for training job {} ({})", id,
@@ -124,13 +144,19 @@ public class TrainingDispatchService {
         }
         EciManagerTaskRequest request;
         try {
-            request = buildTaskRequest(claim, args);
-        } catch (IllegalStateException | IllegalArgumentException ex) {
-            log.warn("Training dispatch defaults unavailable for job {} ({})", id, ex.getMessage());
-            retry(claim, false, "默认配置不可用: " + ex.getMessage());
+            request = claim.requestSnapshot() == null ? buildTaskRequest(claim, args)
+                    : snapshotMapper.readValue(claim.requestSnapshot(), EciManagerTaskRequest.class);
+        } catch (IOException ex) {
+            log.warn("Training dispatch defaults or request snapshot unavailable for job {} ({})", id, ex.getClass().getSimpleName());
+            retry(claim, false, "训练配置或派发快照不可用，请检查服务日志");
+            return;
+        } catch (IllegalStateException | IllegalArgumentException | BusinessException ex) {
+            log.warn("Training dispatch defaults unavailable for job {} ({})", id, ex.getClass().getSimpleName());
+            retry(claim, false, claim.requestSnapshot() == null ? "默认配置不可用: " + ex.getMessage()
+                    : "派发快照不可用，请检查服务日志");
             return;
         }
-        TrainingJobProgress requestProgress = markCreateRequestSent(claim);
+        TrainingJobProgress requestProgress = markCreateRequestSent(claim, request);
         if (requestProgress == null) return;
         requestProgress.publish(sse);
         EciManagerTaskResponse response;
@@ -167,6 +193,32 @@ public class TrainingDispatchService {
         } else if (result != null && result.progress() != null) {
             result.progress().publish(sse);
         }
+    }
+
+    private void reconcileLegacyRequest(DispatchClaim claim) {
+        EciManagerTaskResponse found;
+        try { found = eci.getTaskByClientRequestId(claim.clientRequestId()); }
+        catch (RuntimeException ex) {
+            retry(claim, true, "历史派发请求缺少快照，暂无法确认云端任务，请人工核对");
+            return;
+        }
+        if (found == null || found.id() == null || found.status() == null) {
+            retry(claim, true, "历史派发请求缺少快照，暂无法确认云端任务，请人工核对");
+            return;
+        }
+        TrainingJobProgress progress = transact(() -> {
+            TrainingJob job = locked(claim.jobId());
+            if (job == null || job.getDispatchAttempt() != claim.attempt()
+                    || !claim.clientRequestId().equals(job.getClientRequestId()) || !job.isDispatchClaimActive()
+                    || !claim.claimToken().equals(job.getDispatchClaimToken()) || !dispatchable(job)) return null;
+            job.setEciTaskId(found.id());
+            job.setDispatchClaimActive(false); job.setDispatchClaimToken(null); job.setDispatchClaimedAt(null);
+            job.setDispatchEnqueuedAt(null); job.setDispatchNextAttemptAt(null);
+            applySnapshot(job, found);
+            save(job, Instant.now());
+            return TrainingJobProgress.from(job);
+        });
+        if (progress != null) progress.publish(sse);
     }
     public void recoverPendingJobs() {
         List<TrainingJob> candidates = new ArrayList<>(jobs.findByStatusIn(List.of(JobStatus.QUEUED))); candidates.addAll(jobs.findByEciCancellationPendingTrueAndEciTaskIdIsNull());
@@ -236,9 +288,19 @@ public class TrainingDispatchService {
     }
     /** 按 job 的 provider 组装请求：阿里云用 ECI 规格默认值，AutoDL 用官方 container_template 默认值。 */
     private EciManagerTaskRequest buildTaskRequest(DispatchClaim claim, List<String> args) {
+        TrainingSettingsService service = settingsOverride != null ? settingsOverride : trainingSettingsService;
+        if (service != null && (settingsOverride != null || "database".equals(service.view().source()))) {
+            var settings = service.get();
+            service.validateProvider(settings, claim.provider());
+            return buildConfiguredRequest(claim, args, settings);
+        }
         String name = "training-" + claim.jobId().toString().substring(0, 8) + "-" + claim.attempt();
+        if (claim.provider() == TrainingProvider.AUTODL && autodlMaxSteps <= 0) {
+            throw new IllegalArgumentException("AutoDL 默认配置非法: max-steps 必须大于 0");
+        }
         Map<String, String> env = Map.of("ROOT_DIR", "/data", "BUILDING", "job-" + claim.jobId(),
-                "MAX_STEPS", "15000", "DATA_FACTOR", "1", "PACKED", "1", "ANTIALIASED", "1",
+                "MAX_STEPS", claim.provider() == TrainingProvider.AUTODL ? Integer.toString(autodlMaxSteps) : "15000",
+                "DATA_FACTOR", "1", "PACKED", "1", "ANTIALIASED", "1",
                 "MAX_LONG_EDGE", "2048", "EXPECTED_DRIVER_MAJOR", "550");
         EciManagerTaskRequest.Storage storage =
                 new EciManagerTaskRequest.Storage("keys", claim.inputKeys(), claim.outputOssKey());
@@ -261,6 +323,30 @@ public class TrainingDispatchService {
                 List.of("/opt/3dgs/docker/entrypoint.sh"), args, defaults.cpu(), defaults.memoryGib(),
                 defaults.gpu(), defaults.instanceType(), blankToNull(defaults.imageSnapshotId()),
                 defaults.shmSize(), "Never", defaults.maxRuntimeSeconds(), env, claim.clientRequestId(), storage,
+                "ECI", null);
+    }
+
+    private EciManagerTaskRequest buildConfiguredRequest(DispatchClaim claim, List<String> args,
+            TrainingSettingsService.Settings settings) {
+        String name = "training-" + claim.jobId().toString().substring(0, 8) + "-" + claim.attempt();
+        Map<String, String> env = Map.of("ROOT_DIR", "/data", "BUILDING", "job-" + claim.jobId(),
+                "MAX_STEPS", Integer.toString(claim.provider() == TrainingProvider.AUTODL
+                        ? settings.autodl().maxSteps() : settings.maxSteps()), "DATA_FACTOR", "1", "PACKED", "1",
+                "ANTIALIASED", "1", "MAX_LONG_EDGE", "2048", "EXPECTED_DRIVER_MAJOR", "550");
+        var storage = new EciManagerTaskRequest.Storage("keys", claim.inputKeys(), claim.outputOssKey());
+        if (claim.provider() == TrainingProvider.AUTODL) {
+            var d = settings.autodl();
+            return new EciManagerTaskRequest(name, d.imageUuid(), List.of("/opt/3dgs/docker/entrypoint.sh"),
+                    args, null, null, null, null, null, null, "Never", d.maxRuntimeSeconds(), env,
+                    claim.clientRequestId(), storage, "AUTODL", new EciManagerTaskRequest.Autodl(d.imageUuid(),
+                    d.gpuNameSet(), d.cudaVersion(), d.gpuCount(), d.cpuNumFrom(), d.cpuNumTo(),
+                    d.memorySizeFromGib(), d.memorySizeToGib(), d.priceFromMilli(), d.priceToMilli(),
+                    d.deploymentType(), d.reuseContainer()));
+        }
+        var a = settings.aliyun();
+        return new EciManagerTaskRequest(name, a.image(), List.of("/opt/3dgs/docker/entrypoint.sh"), args,
+                a.cpu(), a.memoryGib(), a.gpu(), a.instanceType(), blankToNull(a.imageSnapshotId()),
+                a.shmSizeGib() + "Gi", "Never", a.maxRuntimeSeconds(), env, claim.clientRequestId(), storage,
                 "ECI", null);
     }
 
@@ -294,7 +380,10 @@ public class TrainingDispatchService {
             return null;
         });
     }
-    private TrainingJobProgress markCreateRequestSent(DispatchClaim claim) {
+    private TrainingJobProgress markCreateRequestSent(DispatchClaim claim, EciManagerTaskRequest request) {
+        final String serialized;
+        try { serialized = snapshotMapper.writeValueAsString(request); }
+        catch (IOException ex) { throw new IllegalStateException("无法保存派发请求", ex); }
         return transact(() -> {
             TrainingJob job = locked(claim.jobId());
             if (job == null || job.getDispatchAttempt() != claim.attempt()
@@ -310,6 +399,7 @@ public class TrainingDispatchService {
                 return null;
             }
             job.setDispatchRequestSentAt(Instant.now());
+            job.setDispatchRequestSnapshot(serialized);
             save(job, Instant.now());
             return TrainingJobProgress.from(job);
         });
@@ -424,5 +514,5 @@ public class TrainingDispatchService {
     private record DispatchResult(boolean orphaned, TrainingJobProgress progress) { }
     private record DispatchClaim(UUID jobId, int attempt, String clientRequestId, UUID claimToken,
             List<String> inputKeys, String outputOssKey, Instant previousRequestSentAt,
-            TrainingProvider provider) { }
+            TrainingProvider provider, String requestSnapshot) { }
 }

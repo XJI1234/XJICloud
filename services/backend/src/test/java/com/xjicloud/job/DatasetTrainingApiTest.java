@@ -15,6 +15,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.admin.EciManagerClient;
 import com.xjicloud.admin.EciManagerTaskRequest;
 import com.xjicloud.admin.EciManagerTaskResponse;
+import com.xjicloud.admin.TrainingSettingsService;
+import com.xjicloud.config.SystemConfigRepository;
 import com.xjicloud.auth.JwtService;
 import com.xjicloud.auth.UserAccount;
 import com.xjicloud.auth.UserAccountRepository;
@@ -52,6 +54,8 @@ class DatasetTrainingApiTest {
     @Autowired UserAccountRepository users;
     @Autowired JwtService jwt;
     @Autowired TrainingDispatchService dispatch;
+    @Autowired TrainingSettingsService settings;
+    @Autowired SystemConfigRepository systemConfig;
     @MockBean RedisQueueService queue;
     @MockBean EciManagerClient eci;
     private String authorization;
@@ -60,6 +64,7 @@ class DatasetTrainingApiTest {
     /** Creates an isolated user and project through the public project API. */
     @BeforeEach
     void setUp() throws Exception {
+        systemConfig.deleteById(TrainingSettingsService.KEY);
         UserAccount user = new UserAccount();
         user.setUsername("dataset-" + UUID.randomUUID());
         user.setPasswordHash("test-only");
@@ -69,6 +74,45 @@ class DatasetTrainingApiTest {
         JsonNode response = postJson("/api/v1/projects", "{\"name\":\"Test project\"}");
         projectId = response.path("id").asText();
         assertThat(projectId).isNotBlank();
+    }
+
+    @Test
+    void providerPolicyRoutesDefaultAndRejectsDisabledExplicitChoice() throws Exception {
+        var view = settings.view();
+        var s = view.settings();
+        var validAutodl = new TrainingSettingsService.Autodl("test-image", java.util.List.of("A10"), 122,
+                1, 4, 8, 16, 32, 1, 10000, "Container", false, 3600, 1000);
+        settings.save(new TrainingSettingsService.Update(new TrainingSettingsService.Settings(
+                s.maxSteps(), false, true, TrainingProvider.AUTODL, s.aliyun(), validAutodl), view.revision()));
+        String id = createDataset("Provider policy").path("datasetId").asText();
+        postJson("/api/v1/datasets/" + id + "/complete", "{}");
+        String path = "/api/v1/datasets/" + id + "/training";
+        mvc.perform(post(path).servletPath(path).header("Authorization", authorization)
+                .contentType("application/json").content("{\"provider\":\"ALIYUN\"}"))
+                .andExpect(status().isConflict());
+        assertThat(postJson(path, "{}").path("provider").asText()).isEqualTo("AUTODL");
+    }
+
+    @Test
+    void concurrentFirstSettingsSaveCannotOverwriteAnotherAdministrator() throws Exception {
+        var view = settings.view();
+        var s = view.settings();
+        var autodl = new TrainingSettingsService.Autodl("test-image", java.util.List.of("A10"), 122,
+                1, 4, 8, 16, 32, 1, 10000, "Container", false, 3600, 1000);
+        var updated = new TrainingSettingsService.Settings(1000, false, true, TrainingProvider.AUTODL, s.aliyun(), autodl);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Boolean> save = () -> {
+                start.await();
+                try { settings.save(new TrainingSettingsService.Update(updated, view.revision())); return true; }
+                catch (com.xjicloud.common.BusinessException ex) { return false; }
+            };
+            var first = executor.submit(save);
+            var second = executor.submit(save);
+            start.countDown();
+            assertThat(java.util.List.of(first.get(), second.get())).containsExactlyInAnyOrder(true, false);
+        } finally { executor.shutdownNow(); }
     }
 
     /** Creates a dataset and returns the public response. */
@@ -118,7 +162,8 @@ class DatasetTrainingApiTest {
         String id = createDataset("Reusable").path("datasetId").asText();
         assertThat(id).isNotBlank();
         postJson("/api/v1/datasets/" + id + "/complete", "{}");
-        postJson("/api/v1/datasets/" + id + "/training", "{}");
+        assertThat(postJson("/api/v1/datasets/" + id + "/training", "{}").path("provider").asText())
+                .isEqualTo("AUTODL");
         JsonNode first = rows().get(0).path("job");
         String jobId = first.path("id").asText();
         assertThat(jobId).isNotBlank();
@@ -139,7 +184,7 @@ class DatasetTrainingApiTest {
         String datasetId = createDataset("Dispatch").path("datasetId").asText();
         assertThat(datasetId).isNotBlank();
         postJson("/api/v1/datasets/" + datasetId + "/complete", "{}");
-        postJson("/api/v1/datasets/" + datasetId + "/training", "{}");
+        postJson("/api/v1/datasets/" + datasetId + "/training", "{\"provider\":\"ALIYUN\"}");
         String jobId = rows().get(0).path("job").path("id").asText();
         String executionId = rows().get(0).path("job").path("executionId").asText();
         assertThat(executionId).isNotBlank();

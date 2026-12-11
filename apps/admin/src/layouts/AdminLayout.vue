@@ -13,6 +13,7 @@ const navItems = [
   { label: '云服务', name: 'cloud-services' },
   { label: '算力容器', name: 'workers' },
   { label: '训练任务', name: 'jobs' },
+  { label: '训练配置', name: 'training-settings' },
 ]
 
 const activeName = computed(() => route.name)

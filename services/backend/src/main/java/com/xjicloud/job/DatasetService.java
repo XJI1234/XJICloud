@@ -1,6 +1,7 @@
 package com.xjicloud.job;
 
 import com.xjicloud.auth.UserAccount;
+import com.xjicloud.admin.TrainingSettingsService;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.job.dto.*;
 import com.xjicloud.oss.OssStorageService;
@@ -27,6 +28,10 @@ public class DatasetService {
     private final ProjectService projects;
     private final OssStorageService oss;
     private final RedisQueueService queue;
+    private TrainingSettingsService settings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void configureTrainingSettings(TrainingSettingsService settings) { this.settings = settings; }
 
     public DatasetService(DatasetRepository datasets, DatasetAssetRepository assets, TrainingJobRepository jobs,
             TrainingJobService jobService, ProjectService projects, OssStorageService oss, RedisQueueService queue) {
@@ -80,7 +85,7 @@ public class DatasetService {
     /** Starts or restarts one job with the default provider while holding the dataset lock. */
     @Transactional
     public JobResponse start(UserAccount user, UUID id) {
-        return start(user, id, TrainingProvider.ALIYUN);
+        return start(user, id, null);
     }
 
     /** 开始或重试训练：每次调用只为数据集建立唯一的当前执行，并记录本次选择的云服务商。 */
@@ -88,6 +93,8 @@ public class DatasetService {
     public JobResponse start(UserAccount user, UUID id, TrainingProvider provider) {
         Dataset dataset = owned(user, id);
         if (!dataset.status.equals("READY")) throw new BusinessException("数据集尚未就绪");
+        provider = settings == null ? (provider == null ? TrainingProvider.ALIYUN : provider)
+                : settings.resolveProvider(settings.get(), provider);
         TrainingJob job = jobs.findByDatasetId(id).orElse(null);
         if (job != null) {
             requireCurrentExecutionFinished(job);

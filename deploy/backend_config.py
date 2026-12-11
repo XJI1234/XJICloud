@@ -116,14 +116,17 @@ TEMPLATE = Path(__file__).resolve().parent / "config/application-prod.yml.exampl
 SECRET = re.compile(r"password|secret|access[-_]?key|api[-_]?key|token|credential", re.I)
 OPTIONAL_STRINGS = {"spring.data.redis.password", "xjicloud.sms.access-key-id",
                     "xjicloud.sms.access-key-secret", "xjicloud.sms.sign-name", "xjicloud.sms.template-code",
-                    "xjicloud.eci-manager.api-key", "xjicloud.eci-manager.training-image"}
+                    "xjicloud.eci-manager.api-key", "xjicloud.eci-manager.training-image",
+                    "xjicloud.deployment.manager.vpc-id", "xjicloud.deployment.manager.vswitch-id",
+                    "xjicloud.deployment.manager.security-group-id", "xjicloud.deployment.manager.autodl.base-url",
+                    "xjicloud.oss.eci-endpoint", "xjicloud.oss.autodl-endpoint"}
 NOTES = {
     "spring.jpa.hibernate.ddl-auto": "首次空库可用update；已完成SQL迁移的生产库建议validate。",
     "xjicloud.jwt.secret": "仅首次缺失时自动生成；修改原密钥会使已有会话失效。",
     "xjicloud.worker.shared-secret": "仅首次缺失时自动生成；修改后须同步所有Worker。",
     "xjicloud.admin.default-password": "用于创建初始管理员；已有账号仅在sync-password-on-startup=true时同步此密码。",
     "xjicloud.sms.enabled": "仅接入阿里云PNVS；启用后需RAM凭据、赠送签名/匹配模板，向导不发送短信。",
-    "xjicloud.eci-manager.api-key": "须与ECI Manager的ECI_API_KEY一致；未启用训练时可留空。",
+    "xjicloud.eci-manager.api-key": "双服务共享密钥，首次缺失时自动生成；不可随意更换。",
     "xjicloud.eci-manager.training-image": "填写ECI可拉取的已上传镜像；留空时训练任务保持排队。",
     "xjicloud.cors.allowed-origins": "*允许所有来源；生产建议填写前端Origin，多个值用逗号分隔。",
 }
@@ -203,9 +206,18 @@ def validate_field(path, value, data, defaults):
                 raise ConfigError("请指定数据库名，并在独立用户名/密码字段中填写凭据")
         if path == "spring.data.redis.host" and not hostname(value):
             raise ConfigError("Redis主机须为域名或IP，不包含协议/端口")
-        if path == "xjicloud.oss.endpoint":
+        if path in ("xjicloud.oss.endpoint", "xjicloud.oss.eci-endpoint", "xjicloud.oss.autodl-endpoint") and value:
             if url(value, {"http", "https"}).query:
                 raise ConfigError("OSS Endpoint不应包含查询参数")
+        if path == "xjicloud.deployment.manager.autodl.base-url" and value:
+            parsed = url(value, {"http", "https"})
+            if parsed.query or parsed.path not in ("", "/"):
+                raise ConfigError("AutoDL地址不能包含路径或查询参数")
+        prefixes = {"xjicloud.deployment.manager.vpc-id": "vpc-",
+                    "xjicloud.deployment.manager.vswitch-id": "vsw-",
+                    "xjicloud.deployment.manager.security-group-id": "sg-"}
+        if path in prefixes and value and not re.fullmatch(re.escape(prefixes[path]) + r"[A-Za-z0-9-]+", value):
+            raise ConfigError("云资源 ID 格式无效")
         if path == "xjicloud.oss.bucket" and not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", value):
             raise ConfigError("Bucket须为3至63位小写字母、数字、点或短横线")
         if path == "xjicloud.cors.allowed-origins" and value != "*":
@@ -267,7 +279,44 @@ def validate_config(data, defaults=None):
         raise ConfigError("spring.servlet.multipart: 请求上限不能小于单文件上限")
     if get_value(effective, "xjicloud.worker.poll-timeout-sec") >= get_value(effective, "xjicloud.worker.heartbeat-timeout-sec"):
         raise ConfigError("xjicloud.worker: 心跳超时须大于长轮询超时")
+    manager_config(effective)
     return effective
+
+
+def manager_config(data):
+    """Derive the private manager configuration from the reviewed production YAML."""
+    manager = get_value(data, "xjicloud.eci-manager", {})
+    key = manager.get("api-key") or ""
+    if len(key.encode()) < 32:
+        raise ConfigError("xjicloud.eci-manager.api-key: 双服务部署需要至少32字节的服务间密钥")
+    address = url(manager.get("base-url", ""), {"http"})
+    if address.hostname not in ("127.0.0.1", "localhost") or address.path not in ("", "/") or address.query:
+        raise ConfigError("xjicloud.eci-manager.base-url: 双服务部署须使用本机 HTTP 地址")
+    settings = get_value(data, "xjicloud.deployment.manager", {})
+    if not isinstance(settings, dict):
+        raise ConfigError("xjicloud.deployment.manager: 必须是映射")
+    root = get_value(data, "xjicloud.storage.root")
+    oss = get_value(data, "xjicloud.oss", {})
+    manager_oss = {"enabled": True, "endpoint": oss.get("eci-endpoint") or oss.get("endpoint"),
+                   "public-endpoint": oss.get("endpoint"), "autodl-endpoint": oss.get("autodl-endpoint", ""),
+                   "region": oss.get("region"), "bucket": oss.get("bucket"),
+                   "access-key": oss.get("access-key"), "secret-key": oss.get("secret-key"),
+                   "path-style-access": oss.get("path-style-access"),
+                   "presign-expiration-minutes": oss.get("presign-expiration-minutes")}
+    manager_env = {"ECI_REGION_ID": settings.get("region-id", ""),
+                   "ECI_VPC_ID": settings.get("vpc-id", ""),
+                   "ECI_VSWITCH_ID": settings.get("vswitch-id", ""),
+                   "ECI_SECURITY_GROUP_ID": settings.get("security-group-id", ""),
+                   "ECI_OSS_ENDPOINT": manager_oss["endpoint"],
+                   "ECI_OSS_PUBLIC_ENDPOINT": manager_oss["public-endpoint"],
+                   "ECI_OSS_AUTODL_ENDPOINT": manager_oss["autodl-endpoint"],
+                   "ECI_OSS_REGION": manager_oss["region"],
+                   "ECI_OSS_BUCKET": manager_oss["bucket"],
+                   "ECI_OSS_PATH_STYLE_ACCESS": str(manager_oss["path-style-access"]).lower(),
+                   "ECI_OSS_PRESIGN_EXPIRATION_MINUTES": str(manager_oss["presign-expiration-minutes"])}
+    return {**manager_env, "server": {"address": "127.0.0.1", "port": address.port or 80},
+            "spring": {"datasource": {"url": f"jdbc:h2:file:{root}/eci-manager/eci-manager;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;AUTO_SERVER=TRUE"}},
+            "eci": {**settings, "api-key": key, "oss": manager_oss, "console": {"open-browser": False}}}
 
 
 def parse_input(raw, reference):
@@ -316,8 +365,8 @@ def review_config(defaults, existing, ask=prompt_value, report=print):
             del existing["spring"]["profiles"]
         report("已迁移旧spring.profiles.active=prod；由启动参数激活prod")
     candidate = merge_defaults(defaults, existing)
-    for path in ("xjicloud.jwt.secret", "xjicloud.worker.shared-secret"):
-        if get_value(existing, path) is None:
+    for path in ("xjicloud.jwt.secret", "xjicloud.worker.shared-secret", "xjicloud.eci-manager.api-key"):
+        if not get_value(existing, path):
             set_value(candidate, path, secrets.token_hex(32))
     for path in ("spring.datasource.password", "xjicloud.admin.default-password"):
         if get_value(existing, path) is None:
@@ -430,7 +479,7 @@ def check_connections(data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("configure", "validate", "port", "storage-root"))
+    parser.add_argument("command", choices=("configure", "validate", "port", "manager-port", "storage-root", "manager-config"))
     parser.add_argument("--source", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--check-connections", action="store_true")
@@ -468,8 +517,17 @@ def main():
             if not existing:
                 raise ConfigError("找不到非空生产配置")
             effective = validate_config(existing)
-            if args.command == "port":
+            if args.command == "manager-config":
+                if args.output is None:
+                    raise ConfigError("需要指定输出文件")
+                content = yaml.safe_dump(manager_config(effective), allow_unicode=True, sort_keys=False)
+                fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as output:
+                    output.write(content)
+            elif args.command == "port":
                 print(get_value(effective, "server.port"))
+            elif args.command == "manager-port":
+                print(manager_config(effective)["server"]["port"])
             elif args.command == "storage-root":
                 print(get_value(effective, "xjicloud.storage.root"))
             else:

@@ -195,35 +195,33 @@ class TrainingExecutionBoundaryApiTest {
         String datasetId = readyDataset("Providers");
         String path = "/api/v1/datasets/" + datasetId + "/training";
 
-        JsonNode aliyun = postJson(path, "{}");
-        String jobId = aliyun.path("id").asText();
-        assertThat(aliyun.path("provider").asText())
-                .as("an old call that omits the provider still runs on Aliyun")
-                .isEqualTo("ALIYUN");
+        JsonNode autodl = postJson(path, "{}");
+        String jobId = autodl.path("id").asText();
+        assertThat(autodl.path("provider").asText()).isEqualTo("AUTODL");
 
         postJson("/api/v1/jobs/" + jobId + "/cancel", "{}");
-        JsonNode autodl = postJson(path, "{\"provider\":\"AUTODL\"}");
-        assertThat(autodl.path("provider").asText()).isEqualTo("AUTODL");
-        assertThat(autodl.path("executionId").asText()).isNotEqualTo(aliyun.path("executionId").asText());
-        assertThat(job(jobId).path("provider").asText()).isEqualTo("AUTODL");
+        JsonNode aliyun = postJson(path, "{\"provider\":\"ALIYUN\"}");
+        assertThat(aliyun.path("provider").asText()).isEqualTo("ALIYUN");
+        assertThat(aliyun.path("executionId").asText()).isNotEqualTo(autodl.path("executionId").asText());
+        assertThat(job(jobId).path("provider").asText()).isEqualTo("ALIYUN");
 
         postJson("/api/v1/jobs/" + jobId + "/cancel", "{}");
         JsonNode fallback = postJson(path, "{}");
         assertThat(fallback.path("provider").asText())
                 .as("a retry never silently reuses the previous provider")
-                .isEqualTo("ALIYUN");
-        assertThat(job(jobId).path("provider").asText()).isEqualTo("ALIYUN");
+                .isEqualTo("AUTODL");
+        assertThat(job(jobId).path("provider").asText()).isEqualTo("AUTODL");
     }
 
     @Test
-    void anOldCallWithoutAnyBodyStillStartsAnAliyunExecution() throws Exception {
+    void anOldCallWithoutAnyBodyUsesTheDefaultProvider() throws Exception {
         String datasetId = readyDataset("NoBody");
         String path = "/api/v1/datasets/" + datasetId + "/training";
 
         String response = mvc.perform(post(path).servletPath(path).header("Authorization", authorization))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
-        assertThat(json.readTree(response).path("data").path("provider").asText()).isEqualTo("ALIYUN");
+        assertThat(json.readTree(response).path("data").path("provider").asText()).isEqualTo("AUTODL");
     }
 
     @Test
@@ -236,7 +234,7 @@ class TrainingExecutionBoundaryApiTest {
 
         assertThat(cancelled.path("status").asText()).isEqualTo("CANCELLED");
         assertThat(cancelled.path("executionId").asText()).isEqualTo(started.path("executionId").asText());
-        assertThat(cancelled.path("provider").asText()).isEqualTo("ALIYUN");
+        assertThat(cancelled.path("provider").asText()).isEqualTo("AUTODL");
         assertThat(job(jobId).path("executionId").asText()).isEqualTo(started.path("executionId").asText());
     }
 

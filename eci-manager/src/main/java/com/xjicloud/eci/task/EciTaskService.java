@@ -258,6 +258,18 @@ public class EciTaskService {
         return toResponse(findEntity(id));
     }
 
+    /** 按原始幂等标识只读对账，不创建云资源。 */
+    @Transactional(readOnly = true)
+    public TaskResponse getByClientRequestId(String clientRequestId) {
+        clientRequestId = resolveClientRequestId(clientRequestId);
+        if (clientRequestId == null || clientRequestId.length() > 128) {
+            throw new BusinessException("clientRequestId 无效");
+        }
+        return repository.findByClientRequestId(clientRequestId)
+                .map(this::toResponse)
+                .orElseThrow(() -> new BusinessException("任务不存在", HttpStatus.NOT_FOUND));
+    }
+
     /** 取消请求先持久进入 CANCELLING，待关联 DELETE 确认后再进入 CANCELLED。 */
     @Transactional
     public TaskResponse cancel(UUID id) {

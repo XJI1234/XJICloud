@@ -23,11 +23,13 @@ training:
       gpu-count: 1
       cpu-num-from: 8
       cpu-num-to: 32
-      memory-size-from-gib: 32
+      memory-size-from-gib: 1
       memory-size-to-gib: 128
       price-from-milli: 100
       price-to-milli: 9000
       deployment-type: Container
       reuse-container: true
+      # 单次训练迭代步数；短时联调可在生产配置中覆盖
+      max-steps: 15000
       # 应用侧运行上限（秒），到点后取消并清理部署
       max-runtime-seconds: 21600

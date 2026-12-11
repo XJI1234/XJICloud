@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_SRC="$SCRIPT_DIR/config"
 BACKEND_DIR="$REPO_ROOT/services/backend"
+MANAGER_DIR="$REPO_ROOT/eci-manager"
 
 SKIP_BUILD=0
 NO_SYSTEMD=0
@@ -13,6 +14,7 @@ NON_INTERACTIVE=0
 UPDATE_CONFIG=0
 CHECK_CONNECTIONS=0
 COMMAND=""
+DEPLOY_MODE=""
 
 usage() {
   cat <<'EOF'
@@ -31,6 +33,7 @@ usage() {
   --non-interactive    不提问；configure 需已有 yml，install 直接部署
   --update-config      非交互upgrade时备份并应用本地完整YAML
   --check-connections  附加数据库/Redis/OSS/PNVS网络检查（不发短信）
+  --mode local|container  本地 systemd 或拉取双服务容器镜像
   -h, --help           显示帮助
 
 推荐首次部署:
@@ -145,6 +148,8 @@ load_deploy_settings() {
   SERVICE_USER="${SERVICE_USER:-xjicloud}"
   SERVICE_NAME="${SERVICE_NAME:-xjicloud-backend}"
   JAR_NAME="${JAR_NAME:-xjicloud-backend-1.0.0.jar}"
+  MANAGER_JAR_NAME="${MANAGER_JAR_NAME:-eci-manager-1.0.0.jar}"
+  BACKEND_IMAGE="${BACKEND_IMAGE:-}"
   JAVA_BIN="${JAVA_BIN:-/usr/bin/java}"
 }
 
@@ -208,8 +213,46 @@ do_install_or_upgrade() {
   [[ "$CHECK_CONNECTIONS" -eq 0 ]] || validation+=(--check-connections)
   run_root "$PYTHON_BIN" "$SCRIPT_DIR/backend_config.py" "${validation[@]}"
   SERVER_PORT="$(run_root "$PYTHON_BIN" "$SCRIPT_DIR/backend_config.py" port --source "$PROD_YML_SRC")"
+  MANAGER_PORT="$(run_root "$PYTHON_BIN" "$SCRIPT_DIR/backend_config.py" manager-port --source "$PROD_YML_SRC")"
   DATA_DIR="$(run_root "$PYTHON_BIN" "$SCRIPT_DIR/backend_config.py" storage-root --source "$PROD_YML_SRC")"
 
+  MANAGER_DRAFT_DIR="$(mktemp -d)"
+  # Config contains the shared API key; keep the draft private until installation.
+  run_root "$PYTHON_BIN" "$SCRIPT_DIR/backend_config.py" manager-config --source "$PROD_YML_SRC" --output "$MANAGER_DRAFT_DIR/eci-manager.yml"
+  if [[ "$DEPLOY_MODE" == "container" ]]; then
+    [[ -n "$BACKEND_IMAGE" ]] || die "请在 deploy/config/deploy.conf 设置 BACKEND_IMAGE（包含标签）"
+    if command -v systemctl >/dev/null && { run_root systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null || run_root systemctl is-active --quiet "${SERVICE_NAME}-manager" 2>/dev/null; }; then
+      die "检测到运行中的本地后端；请先安排停机并停止本地服务再切换部署方式"
+    fi
+    if command -v systemctl >/dev/null && { run_root systemctl is-enabled --quiet "$SERVICE_NAME" 2>/dev/null || run_root systemctl is-enabled --quiet "${SERVICE_NAME}-manager" 2>/dev/null; }; then
+      die "检测到已启用的本地后端服务；请先禁用两个 systemd 服务再切换部署方式"
+    fi
+    command -v docker >/dev/null || die "需要安装 Docker 和 Compose 插件"
+    docker compose version >/dev/null || die "需要 Docker Compose 插件"
+    export BACKEND_IMAGE CONFIG_DIR DATA_DIR
+    log "拉取双后端镜像 $BACKEND_IMAGE"
+    run_root env BACKEND_IMAGE="$BACKEND_IMAGE" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" docker compose -f "$SCRIPT_DIR/docker-compose.prod.yml" pull
+    run_root mkdir -p "$CONFIG_DIR" "$DATA_DIR/eci-manager"
+    if run_root test -f "$CONFIG_DIR/application-prod.yml"; then
+      run_root cp -p "$CONFIG_DIR/application-prod.yml" "$CONFIG_DIR/application-prod.yml.bak.$(date +%Y%m%d%H%M%S%N)"
+    fi
+    if [[ "$PROD_YML_SRC" != "$CONFIG_DIR/application-prod.yml" ]]; then
+      run_root install -m 0600 "$PROD_YML_SRC" "$CONFIG_DIR/application-prod.yml"
+    fi
+    run_root install -m 0600 "$MANAGER_DRAFT_DIR/eci-manager.yml" "$CONFIG_DIR/eci-manager.yml"
+    run_root rm -f "$MANAGER_DRAFT_DIR/eci-manager.yml"
+    rmdir "$MANAGER_DRAFT_DIR"
+    run_root env BACKEND_IMAGE="$BACKEND_IMAGE" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" docker compose -f "$SCRIPT_DIR/docker-compose.prod.yml" up -d --force-recreate
+    wait_for_health
+    log "两个服务健康检查通过"
+    return
+  fi
+
+  if command -v docker >/dev/null && [[ -f "$SCRIPT_DIR/docker-compose.prod.yml" ]] && run_root docker info >/dev/null 2>&1; then
+    local active_container
+    active_container="$(run_root env BACKEND_IMAGE="${BACKEND_IMAGE:-unused}" CONFIG_DIR="$CONFIG_DIR" DATA_DIR="$DATA_DIR" docker compose -f "$SCRIPT_DIR/docker-compose.prod.yml" ps --status running -q 2>/dev/null)" || die "无法检查容器部署状态"
+    [[ -z "$active_container" ]] || die "检测到运行中的容器后端；请先停止容器再切换到本地部署"
+  fi
   JAVA_BIN="$(resolve_java_bin)"
   export JAVA_HOME="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$JAVA_BIN" 2>/dev/null || echo "$JAVA_BIN")")")}"
   log "Java: $JAVA_BIN ($("$JAVA_BIN" -version 2>&1 | head -1))"
@@ -224,12 +267,15 @@ do_install_or_upgrade() {
     fi
     log "开始 Maven 构建..."
     (cd "$BACKEND_DIR" && JAVA_HOME="$JAVA_HOME" PATH="$(dirname "$JAVA_BIN"):$PATH" "${MVN[@]}" -B package)
+    (cd "$MANAGER_DIR" && JAVA_HOME="$JAVA_HOME" PATH="$(dirname "$JAVA_BIN"):$PATH" "${MVN[@]}" -B package)
   else
     log "跳过构建 (--skip-build)"
   fi
 
   JAR_SRC="$BACKEND_DIR/target/$JAR_NAME"
   [[ -f "$JAR_SRC" ]] || die "找不到 JAR: $JAR_SRC"
+  MANAGER_JAR_SRC="$MANAGER_DIR/target/$MANAGER_JAR_NAME"
+  [[ -f "$MANAGER_JAR_SRC" ]] || die "找不到 ECI Manager JAR: $MANAGER_JAR_SRC"
 
   log "创建系统用户与目录..."
   run_root useradd -r -s /usr/sbin/nologin "$SERVICE_USER" 2>/dev/null || true
@@ -243,6 +289,12 @@ do_install_or_upgrade() {
 
   log "安装 JAR → $INSTALL_DIR/$JAR_NAME"
   run_root install -m 0644 -o root -g root "$JAR_SRC" "$INSTALL_DIR/$JAR_NAME"
+  run_root install -m 0644 -o root -g root "$MANAGER_JAR_SRC" "$INSTALL_DIR/$MANAGER_JAR_NAME"
+  run_root mkdir -p "$DATA_DIR/eci-manager"
+  run_root chown "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR/eci-manager"
+  run_root install -m 0640 -o root -g "$SERVICE_USER" "$MANAGER_DRAFT_DIR/eci-manager.yml" "$CONFIG_DIR/eci-manager.yml"
+  run_root rm -f "$MANAGER_DRAFT_DIR/eci-manager.yml"
+  rmdir "$MANAGER_DRAFT_DIR"
 
   if [[ "$mode" != "upgrade" || "$UPDATE_CONFIG" -eq 1 ]]; then
     if run_root test -f "$CONFIG_DIR/application-prod.yml"; then
@@ -257,16 +309,36 @@ do_install_or_upgrade() {
 
   run_root chown -R root:"$SERVICE_USER" "$INSTALL_DIR" "$CONFIG_DIR"
   run_root chmod 0750 "$INSTALL_DIR" "$CONFIG_DIR"
+  run_root chmod 0640 "$CONFIG_DIR/application-prod.yml"
 
   if [[ "$NO_SYSTEMD" -eq 1 ]]; then
     log "(--no-systemd) 文件已就位"
     log "手动启动: sudo -u $SERVICE_USER $JAVA_BIN -jar $INSTALL_DIR/$JAR_NAME --spring.profiles.active=prod --spring.config.additional-location=file:$CONFIG_DIR/application-prod.yml"
+    log "同时启动: sudo -u $SERVICE_USER $JAVA_BIN -jar $INSTALL_DIR/$MANAGER_JAR_NAME --spring.profiles.active=cloud --spring.config.additional-location=file:$CONFIG_DIR/eci-manager.yml"
     return 0
   fi
 
   command -v systemctl >/dev/null 2>&1 || die "未找到 systemctl，请使用 --no-systemd"
 
   UNIT_PATH="/etc/systemd/system/${SERVICE_NAME}.service"
+  run_root tee "/etc/systemd/system/${SERVICE_NAME}-manager.service" >/dev/null <<EOF
+[Unit]
+Description=XJICloud ECI Manager
+After=network.target
+
+[Service]
+Type=simple
+User=${SERVICE_USER}
+Group=${SERVICE_USER}
+WorkingDirectory=${INSTALL_DIR}
+ExecStart=${JAVA_BIN} -jar ${INSTALL_DIR}/${MANAGER_JAR_NAME} --spring.profiles.active=cloud --spring.config.additional-location=file:${CONFIG_DIR}/eci-manager.yml
+Restart=on-failure
+RestartSec=5
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target
+EOF
   log "写入 systemd → $UNIT_PATH"
   run_root tee "$UNIT_PATH" >/dev/null <<EOF
 [Unit]
@@ -292,6 +364,8 @@ EOF
 
   log "重载并启动 ${SERVICE_NAME}..."
   run_root systemctl daemon-reload
+  run_root systemctl enable "${SERVICE_NAME}-manager"
+  run_root systemctl restart "${SERVICE_NAME}-manager"
   run_root systemctl enable "$SERVICE_NAME"
   run_root systemctl restart "$SERVICE_NAME"
 
@@ -304,16 +378,23 @@ EOF
     die "systemctl 非 active，请检查 PostgreSQL/Redis/OSS 配置"
   fi
 
-  if command -v curl >/dev/null 2>&1; then
-    if curl -sf "http://127.0.0.1:${SERVER_PORT}/actuator/health" >/dev/null; then
-      log "健康检查通过: http://127.0.0.1:${SERVER_PORT}/actuator/health"
-    else
-      log "警告: 健康检查未通过，服务可能仍在启动"
-    fi
-  fi
+  wait_for_health
 
   run_root systemctl status "$SERVICE_NAME" --no-pager -l || true
   log "部署完成 ($mode)"
+}
+
+wait_for_health() {
+  command -v curl >/dev/null 2>&1 || die "需要 curl 验证两个后端的健康状态"
+  local attempt
+  for ((attempt=0; attempt<90; attempt++)); do
+    if curl -fsS --max-time 2 "http://127.0.0.1:${SERVER_PORT}/actuator/health" >/dev/null 2>&1 && \
+       curl -fsS --max-time 2 "http://127.0.0.1:${MANAGER_PORT}/actuator/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  die "两个后端未在期限内通过健康检查，请检查服务日志及数据库配置"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -327,12 +408,22 @@ while [[ $# -gt 0 ]]; do
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --update-config) UPDATE_CONFIG=1; shift ;;
     --check-connections) CHECK_CONNECTIONS=1; shift ;;
+    --mode) [[ $# -ge 2 ]] || die "--mode 需要 local 或 container"; DEPLOY_MODE="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "未知参数: $1（使用 --help）" ;;
   esac
 done
 
 load_deploy_settings
+if [[ -z "$DEPLOY_MODE" ]]; then
+  if [[ -z "$COMMAND" && "$NON_INTERACTIVE" -eq 0 ]]; then
+    read -r -p "部署方式 [1=本地 systemd, 2=容器]（默认1）: " selection
+    case "$selection" in ""|1) DEPLOY_MODE=local ;; 2) DEPLOY_MODE=container ;; *) die "无效的部署方式" ;; esac
+  else
+    DEPLOY_MODE=local
+  fi
+fi
+[[ "$DEPLOY_MODE" == local || "$DEPLOY_MODE" == container ]] || die "--mode 只能为 local 或 container"
 
 case "$COMMAND" in
   validate)

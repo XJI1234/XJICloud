@@ -212,6 +212,42 @@ class CreateLifecycleActionProcessorTest {
     }
 
     @Test
+    void rejectionAfterUnknownCreateKeepsReconcilingOriginalRequest() {
+        UUID instanceId = saveInstance(InstanceStatus.CREATING, null, NOW);
+        UUID actionId = saveCreate(instanceId, LifecycleActionPhase.CREATE_REQUEST,
+                LifecycleActionStatus.READY, 0, NOW, null);
+        when(provider.create(any(CreateSpec.class), eq(instanceId.toString())))
+                .thenThrow(new CloudOperationException("create", "timeout", CloudOperationKind.UNKNOWN_OUTCOME))
+                .thenThrow(new CloudOperationException("create", "OperationDenied.NoStock", CloudOperationKind.REJECTED));
+        processAt(actionId, NOW);
+        processAt(actionId, actionRepository.findById(actionId).orElseThrow().getNextAttemptAt());
+        assertThat(actionRepository.findById(actionId).orElseThrow().getStatus())
+                .isEqualTo(LifecycleActionStatus.WAITING);
+        assertThat(instanceRepository.findById(instanceId).orElseThrow().getStatus())
+                .isEqualTo(InstanceStatus.CREATING);
+    }
+
+    @Test
+    void rejectedTaskCreateSchedulesCleanupAndConfirmsNoResource() {
+        CreateTaskRequest request = new CreateTaskRequest();
+        request.setImage("nginx:alpine");
+        TaskResponse task = taskService.create(request);
+        UUID instanceId = task.instanceId();
+        UUID createId = actionRepository.findByInstanceIdAndActionType(instanceId, LifecycleActionType.CREATE)
+                .orElseThrow().getId();
+        when(provider.create(any(CreateSpec.class), eq(instanceId.toString())))
+                .thenThrow(new CloudOperationException("create", "OperationDenied.NoStock", CloudOperationKind.REJECTED));
+        processAt(createId, NOW);
+        assertThat(taskService.get(task.id()).statusReason()).contains("OperationDenied.NoStock");
+        assertThat(taskService.get(task.id()).cleanupConfirmed()).isFalse();
+        UUID deleteId = actionRepository.findByInstanceIdAndActionType(instanceId, LifecycleActionType.DELETE)
+                .orElseThrow().getId();
+        processAt(deleteId, NOW);
+        assertThat(taskService.get(task.id()).cleanupConfirmed()).isTrue();
+        verify(provider, never()).delete(any(String.class), any());
+    }
+
+    @Test
     void cancellationBeforeCreateCancelsMarkerWithoutCallingProvider() {
         UUID instanceId = saveInstance(InstanceStatus.STOPPING, null, NOW);
         UUID actionId = saveCreate(instanceId, LifecycleActionPhase.CREATE_REQUEST,

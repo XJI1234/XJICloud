@@ -16,13 +16,21 @@ async function load() {
 }
 
 async function retry(jobId: string) {
-  await retryJob(jobId)
-  await load()
+  try {
+    await retryJob(jobId)
+    await load()
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError ? error.message : '重试失败'
+  }
 }
 
 async function cancel(jobId: string) {
-  await cancelJob(jobId)
-  await load()
+  try {
+    await cancelJob(jobId)
+    await load()
+  } catch (error) {
+    errorMessage.value = error instanceof ApiError ? error.message : '取消失败'
+  }
 }
 
 onMounted(load)
@@ -42,6 +50,7 @@ onMounted(load)
           <th>状态</th>
           <th>进度</th>
           <th>阶段</th>
+          <th>云资源与诊断</th>
           <th>创建时间</th>
           <th>操作</th>
         </tr>
@@ -52,10 +61,20 @@ onMounted(load)
           <td>{{ job.status }}</td>
           <td>{{ job.progress }}%</td>
           <td>{{ job.stage }} {{ job.message }}</td>
+          <td>
+            <div>服务商：{{ job.provider || '未记录' }}</div>
+            <div>任务状态：{{ job.computeStatus || '未获取' }}；云状态：{{ job.cloudStatus || '未获取' }}</div>
+            <div v-if="job.errorMessage">失败原因：{{ job.errorMessage }}</div>
+            <div v-if="job.computeStatusReason && job.computeStatusReason !== job.errorMessage">云状态说明：{{ job.computeStatusReason }}</div>
+            <div v-if="job.cancellationPending">取消待确认</div>
+            <div v-if="job.cleanupPending">资源清理待确认，暂不可重试</div>
+            <div v-else-if="job.computeStatus">资源清理已确认或无需清理</div>
+          </td>
           <td>{{ new Date(job.createdAt).toLocaleString('zh-CN') }}</td>
           <td class="admin-actions">
             <button
               v-if="job.status === 'FAILED' || job.status === 'CANCELLED'"
+              :disabled="job.cleanupPending || job.cancellationPending"
               class="cloud-btn cloud-btn--primary"
               type="button"
               @click="retry(job.id)"

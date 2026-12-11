@@ -107,6 +107,7 @@ class AutoDlAdminHttpContractTest {
     /** 未登录访问全部 AutoDL 管理边界都必须返回 401。 */
     @Test
     void unauthenticatedRequestsReturn401() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/training-settings")).andExpect(status().isUnauthorized());
         mockMvc.perform(get(CONNECTION_PATH)).andExpect(status().isUnauthorized());
         mockMvc.perform(get(TOKENS_PATH)).andExpect(status().isUnauthorized());
         mockMvc.perform(get(TASK_DEFAULTS_PATH)).andExpect(status().isUnauthorized());
@@ -117,6 +118,9 @@ class AutoDlAdminHttpContractTest {
     @Test
     @WithMockUser(roles = "USER")
     void nonAdminRequestsReturn403() throws Exception {
+        mockMvc.perform(get("/api/v1/admin/training-settings")).andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/v1/admin/training-settings").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
         mockMvc.perform(put(CONNECTION_PATH)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"baseUrl\":\"https://autodl.example.test\"}"))

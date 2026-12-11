@@ -54,7 +54,7 @@ public class AliyunEciProvider implements EciProvider {
     private static final Set<String> REJECTED_CREATE_ERROR_CODES = Set.of(
             "InvalidParameter", "InvalidParameterValue", "Forbidden", "Forbidden.RAM",
             "Unauthorized", "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch",
-            "QuotaExceeded", "OperationDenied.QuotaExceeded");
+            "QuotaExceeded", "OperationDenied.QuotaExceeded", "OperationDenied.NoStock");
 
     private final EciProperties properties;
     private volatile IAcsClient client;
@@ -305,6 +305,11 @@ public class AliyunEciProvider implements EciProvider {
 
     private static CloudOperationException cloudException(
             String operation, ClientException exception, CloudOperationKind kind) {
+        if ("create".equals(operation) && "OperationDenied.NoStock".equals(exception.getErrCode())) {
+            return new CloudOperationException(
+                    "阿里云 ECI 库存不足（OperationDenied.NoStock），请检查交换机可用区并更换规格或稍后重试",
+                    kind);
+        }
         String errorCode = isCredentialResolutionFailure(exception)
                 ? "credential resolution failed"
                 : exception.getErrCode();

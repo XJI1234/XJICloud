@@ -60,8 +60,40 @@ class AutodlDeploymentProviderTest {
         assertThat(template.path("price_to").asInt()).isEqualTo(9000);
         assertThat(template.path("cmd").asText())
                 .contains("/opt/3dgs/docker/entrypoint.sh")
-                .contains("'ROOT_DIR=/data'")
-                .contains("'MAX_STEPS=15000'");
+                .contains("ROOT_DIR=/data")
+                .contains("MAX_STEPS=15000");
+    }
+
+    @Test
+    void commandSurvivesAutodlShellWrapperWithLiteralArguments() throws Exception {
+        String value = "https://example.test/file?a=1&b=two 'quoted' $(false)";
+        CreateSpec input = new CreateSpec("test", "image", 1, 1,
+                Map.of("TEST_VALUE", value), null, null, "Never",
+                List.of("/bin/bash"), List.of("-c", "printf '%s\\n%s\\n%s' \"$TEST_VALUE\" \"$1\" \"$2\"",
+                        "test", value, "argument with spaces"),
+                null, null, null, null, null, null, CloudProviders.AUTODL, null);
+        String cmd = AutodlDeploymentProvider.buildCmd(input);
+        Process p = new ProcessBuilder("bash", "-c", "bash -c \"" + cmd + "\"")
+                .redirectErrorStream(true).start();
+        String output = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(p.waitFor()).isZero();
+        assertThat(output).isEqualTo(value + "\n" + value + "\nargument with spaces");
+    }
+
+    @Test
+    void autodlWrapperWritesCommandErrorsIntoItsLog() throws Exception {
+        CreateSpec input = new CreateSpec("test", "image", 1, 1, Map.of(), null, null, "Never",
+                List.of("/bin/bash"), List.of("-c", "echo diagnostic >&2; exit 7"),
+                null, null, null, null, null, null, CloudProviders.AUTODL, null);
+        var log = java.nio.file.Files.createTempFile("autodl-command", ".log");
+        try {
+            String cmd = AutodlDeploymentProvider.buildCmd(input);
+            Process process = new ProcessBuilder("bash", "-c", "bash -c \"" + cmd + "\" > " + log).start();
+            assertThat(process.waitFor()).isEqualTo(7);
+            assertThat(java.nio.file.Files.readString(log)).contains("diagnostic");
+        } finally {
+            java.nio.file.Files.deleteIfExists(log);
+        }
     }
 
     @Test

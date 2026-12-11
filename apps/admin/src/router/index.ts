@@ -27,6 +27,7 @@ const router = createRouter({
         },
         { path: 'workers', name: 'workers', component: () => import('@/views/WorkersView.vue') },
         { path: 'jobs', name: 'jobs', component: () => import('@/views/JobsView.vue') },
+        { path: 'training-settings', name: 'training-settings', component: () => import('@/views/TrainingSettingsView.vue') },
       ],
     },
   ],

@@ -24,6 +24,7 @@ class BackendConfigTest(unittest.TestCase):
         self.valid["xjicloud"]["admin"]["default-password"] = "test-only-admin-password"
         self.valid["xjicloud"]["jwt"]["secret"] = "test-only-jwt-secret-at-least-32-characters"
         self.valid["xjicloud"]["worker"]["shared-secret"] = "test-only-worker-secret-at-least-24-characters"
+        self.valid["xjicloud"]["eci-manager"]["api-key"] = "test-manager-key-at-least-32-characters"
 
     def test_first_config_round_trips_strings_numbers_booleans_and_permissions(self):
         asked = []

@@ -65,6 +65,9 @@ public class TrainingJob {
 
     private Instant dispatchRequestSentAt;
 
+    @Column(columnDefinition = "text")
+    private String dispatchRequestSnapshot;
+
     @Column(nullable = false)
     private boolean dispatchClaimActive;
 
@@ -237,6 +240,9 @@ public class TrainingJob {
     public void setDispatchRequestSentAt(Instant dispatchRequestSentAt) {
         this.dispatchRequestSentAt = dispatchRequestSentAt;
     }
+
+    public String getDispatchRequestSnapshot() { return dispatchRequestSnapshot; }
+    public void setDispatchRequestSnapshot(String value) { this.dispatchRequestSnapshot = value; }
 
     public boolean isDispatchClaimActive() {
         return dispatchClaimActive;

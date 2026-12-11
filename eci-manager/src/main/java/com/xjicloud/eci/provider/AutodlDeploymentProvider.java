@@ -231,7 +231,7 @@ public class AutodlDeploymentProvider implements EciProvider {
         return new CloudInstanceView(cloudInstanceId, status == null || status.isBlank() ? "Pending" : status, detail);
     }
 
-    /** 把 env 与 ECI 风格的 command/args 合成为官方 `cmd` 字符串（首版传参方式）。 */
+    /** AutoDL 启动器将 cmd 放入 bash -c 的双引号中，需保护两层 shell。 */
     static String buildCmd(CreateSpec spec) {
         List<String> parts = new ArrayList<>();
         if (spec.command() != null) {
@@ -240,18 +240,18 @@ public class AutodlDeploymentProvider implements EciProvider {
         if (spec.args() != null) {
             parts.addAll(spec.args());
         }
-        String command = String.join(" ", parts).trim();
-        if (command.isEmpty()) {
+        if (String.join(" ", parts).trim().isEmpty()) {
             return "";
         }
         Map<String, String> env = spec.env() == null ? Map.of() : spec.env();
-        if (env.isEmpty()) {
-            return command;
-        }
         StringBuilder builder = new StringBuilder("env");
         new TreeMap<>(env).forEach((key, value) ->
                 builder.append(' ').append(shellQuote(key + "=" + (value == null ? "" : value))));
-        return builder.append(' ').append(command).toString();
+        parts.forEach(part -> builder.append(' ').append(shellQuote(part)));
+        // AutoDL 仅将启动命令的标准输出写入日志；合并标准错误以保留失败原因。
+        builder.append(" 2>&1");
+        return builder.toString().replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("$", "\\$").replace("`", "\\`");
     }
 
     private static String shellQuote(String value) {

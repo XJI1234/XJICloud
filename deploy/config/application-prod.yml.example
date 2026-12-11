@@ -55,6 +55,8 @@ xjicloud:
     allowed-origins: "*"
   oss:
     endpoint: http://127.0.0.1:9000
+    eci-endpoint: "" # 真实 ECI 通常使用地域内网 OSS 地址
+    autodl-endpoint: ""
     region: us-east-1
     bucket: xjicloud
     access-key: minioadmin
@@ -65,6 +67,15 @@ xjicloud:
     base-url: http://127.0.0.1:8081
     api-key: ""
     training-image: ""
+  # 供同机部署的 eci-manager 使用；网络和 OSS 项也可在管理端运行时配置。
+  deployment:
+    manager:
+      region-id: cn-hangzhou
+      vpc-id: ""
+      vswitch-id: ""
+      security-group-id: ""
+      autodl:
+        base-url: ""
   redis:
     queue-key: xjicloud:jobs
   worker:
