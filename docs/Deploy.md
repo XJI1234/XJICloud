@@ -1,5 +1,13 @@
 # XJICloud 云平台部署指南
 
+> 双后端部署更新：`deploy/deploy-backend.sh` 支持 `--mode local`（两个 systemd 服务）或 `--mode container`（单容器内同时运行主 backend 与 eci-manager）。首次不带子命令运行可交互选择；两种方式使用同一个生产 YAML 配置向导。容器模式使用 Linux host 网络，8081 只监听本机；PostgreSQL、Redis 和 OSS 仍为外部服务，模型文件及 manager 的 H2 保存在 `xjicloud.storage.root`。
+>
+> 容器镜像由维护者从仓库根目录构建：`docker buildx build --provenance=false --sbom=false --output=type=docker -f deploy/Dockerfile.backend -t <仓库>/<镜像>:<标签> .`，再推送到镜像仓库。该参数关闭附加证明清单，以兼容不接受 OCI attestation 的 ACR；如需供应链证明，应另行保存。复制 `deploy/config/deploy.conf.example` 为 `deploy/config/deploy.conf`，填写 `BACKEND_IMAGE`；随后执行 `sudo ./deploy/deploy-backend.sh --mode container`。本地模式执行 `sudo ./deploy/deploy-backend.sh --mode local`。非交互部署先准备 `deploy/config/application-prod.yml`，再执行 `install --mode container --non-interactive`。部署会拉取镜像并等待两个健康检查；构建不会推送镜像。
+>
+> 构建节点访问 Docker Hub 受限时，可先从可信镜像站拉取相同的 `maven:3.9-eclipse-temurin-17` 和 `eclipse-temurin:17-jre`，并重新标记为上述名称，再执行构建。WSL 中若构建容器无法解析 Maven 中央仓库，可在构建命令增加 `--network=host`；这只影响构建过程的网络。隔离冒烟测试为 `bash deploy/tests/smoke_combined.sh`，会临时启动测试 PostgreSQL、Redis 和双后端，并占用本机 15432、16379、18080、18081 端口。
+>
+> 首次向导自动生成服务间 API key（已有值保留），填写地域、VPC、交换机、安全组和训练镜像；云资源也可通过管理员界面配置。OSS 公网、ECI 内网和 AutoDL 地址分别填写，云访问密钥可在管理端选用。manager H2 和凭据包含敏感数据，应限制存储目录权限，升级前停机备份数据库和生产配置。现有 PostgreSQL 升级仍须先确认完整目标 schema 并执行适用迁移；脚本不迁移旧数据。模式切换前先停止旧服务，避免端口与数据库同时被占用。训练云的完整资源默认值仍按 §4.3 配置。
+
 本文档说明如何在 **Linux（Ubuntu / CentOS / Alibaba Cloud Linux）** 上部署 XJICloud。
 
 **手机号注册部署更新（2026-10-26）：** 新注册依赖短信配置、Redis和数据库增量迁移，按 [手机号注册后端部署指南](./PHONE_REGISTRATION_DEPLOYMENT.md) 执行；短信设置已并入生产YAML和一键向导；该文说明PNVS生成/核验、旧环境文件迁移与配置备份升级。

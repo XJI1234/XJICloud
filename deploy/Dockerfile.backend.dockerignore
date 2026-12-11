@@ -1,0 +1,12 @@
+**
+!services/
+!services/backend/
+!services/backend/pom.xml
+!services/backend/src/
+!services/backend/src/**
+!eci-manager/
+!eci-manager/pom.xml
+!eci-manager/src/
+!eci-manager/src/**
+!deploy/
+!deploy/container-entrypoint.sh

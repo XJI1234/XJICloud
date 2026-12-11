@@ -35,6 +35,9 @@ def run(root: pathlib.Path, script: str, extra: list[str] | None = None) -> None
     cmd = ["bash", str(SCRIPTS / script), BUILDING] + (extra or [])
     env = os.environ.copy()
     env["ROOT_DIR"] = str(root)
+    image_bin = SCRIPTS.parent / ".venv" / "bin"
+    if (image_bin / "python").is_file():
+        env["PATH"] = str(image_bin) + os.pathsep + env.get("PATH", "")
     log("RUN " + " ".join(cmd))
     subprocess.check_call(cmd, env=env)
 

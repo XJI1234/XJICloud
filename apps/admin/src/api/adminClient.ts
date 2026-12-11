@@ -124,6 +124,12 @@ export interface JobResponse {
   message: string | null
   downloadUrl: string | null
   errorMessage: string | null
+  provider: string | null
+  computeStatus: string | null
+  cloudStatus: string | null
+  computeStatusReason: string | null
+  cancellationPending: boolean
+  cleanupPending: boolean
   createdAt: string
   updatedAt: string
 }

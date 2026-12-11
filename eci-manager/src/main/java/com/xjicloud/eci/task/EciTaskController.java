@@ -44,6 +44,11 @@ public class EciTaskController {
         return ApiResponse.ok(service.list(status));
     }
 
+    @GetMapping("/by-client-request-id")
+    public ApiResponse<TaskResponse> getByClientRequestId(@RequestParam String clientRequestId) {
+        return ApiResponse.ok(service.getByClientRequestId(clientRequestId));
+    }
+
     /** 按本地 id 查详情。 */
     @GetMapping("/{id}")
     public ApiResponse<TaskResponse> get(@PathVariable UUID id) {

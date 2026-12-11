@@ -147,6 +147,26 @@ class EciTaskApiTest {
     }
 
     @Test
+    void lookupByClientRequestIdIsAuthenticatedAndDoesNotCreateTasks() throws Exception {
+        String key = "lookup-" + UUID.randomUUID();
+        JsonNode created = submitTaskWithClientRequestId(key);
+        long count = taskRepository.count();
+        mockMvc.perform(get("/api/v1/eci/tasks/by-client-request-id").param("clientRequestId", key))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/eci/tasks/by-client-request-id").param("clientRequestId", key)
+                        .header("X-Api-Key", "test-api-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(created.path("data").path("id").asText()));
+        mockMvc.perform(get("/api/v1/eci/tasks/by-client-request-id").param("clientRequestId", "  " + key + "  ")
+                        .header("X-Api-Key", "test-api-key"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/eci/tasks/by-client-request-id").param("clientRequestId", "missing-" + key)
+                        .header("X-Api-Key", "test-api-key"))
+                .andExpect(status().isNotFound());
+        assertThat(taskRepository.count()).isEqualTo(count);
+    }
+
+    @Test
     void differentClientRequestIdsCreateDifferentTasksAndInstances() throws Exception {
         String firstKey = "distinct-a-" + UUID.randomUUID();
         String secondKey = "distinct-b-" + UUID.randomUUID();

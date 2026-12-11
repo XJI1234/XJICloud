@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.admin.EciManagerClient;
 import com.xjicloud.admin.EciManagerTaskRequest;
 import com.xjicloud.admin.EciManagerTaskResponse;
+import com.xjicloud.admin.TrainingSettingsService;
 import com.xjicloud.auth.UserAccount;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.config.EciManagerProperties;
@@ -65,7 +66,8 @@ import org.mockito.Mockito;
         "xjicloud.eci-manager.api-key=test-eci-key",
         "xjicloud.eci-manager.training-image=registry.example.test/xjicloud/worker:test",
         "xjicloud.eci-manager.connect-timeout=125ms",
-        "xjicloud.eci-manager.read-timeout=750ms"
+        "xjicloud.eci-manager.read-timeout=750ms",
+        "training.clouds.autodl.max-steps=1000"
 })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class TrainingDispatchServiceTest {
@@ -109,6 +111,72 @@ class TrainingDispatchServiceTest {
         jobs.deleteAll();
         when(resourceLoader.getResource("classpath:3dgs-bootstrap.py"))
                 .thenReturn(new ClassPathResource("3dgs-bootstrap.py"));
+    }
+
+    @Test
+    void oldAmbiguousRequestWithoutSnapshotIsNotReplayed() {
+        UUID jobId = queuedJob(1, "legacy-without-snapshot");
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        job.setDispatchRequestSentAt(Instant.now().minusSeconds(60));
+        jobs.saveAndFlush(job);
+        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId);
+        dispatchService.dispatchNext();
+        verify(eciManagerClient, never()).createTask(any());
+        assertThat(jobs.findById(jobId).orElseThrow().getMessage()).contains("缺少快照");
+    }
+
+    @Test
+    void oldAmbiguousCancelledRequestBindsExistingTaskAndConvergesCleanup() {
+        UUID jobId = queuedJob(1, "legacy-cancel-reconcile");
+        UUID taskId = UUID.randomUUID();
+        TrainingJob job = jobs.findById(jobId).orElseThrow();
+        job.setStatus(JobStatus.CANCELLED);
+        job.setEciCancellationPending(true);
+        job.setDispatchRequestSentAt(Instant.now().minusSeconds(60));
+        jobs.saveAndFlush(job);
+        when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId);
+        when(eciManagerClient.getTaskByClientRequestId("legacy-cancel-reconcile"))
+                .thenReturn(new EciManagerTaskResponse(taskId, "RUNNING"));
+        when(eciManagerClient.cancelTask(taskId))
+                .thenReturn(new EciManagerTaskResponse(taskId, "CANCELLED", null, null, null, true, null));
+        dispatchService.dispatchNext();
+        dispatchService.pollBoundJobs();
+        TrainingJob reconciled = jobs.findById(jobId).orElseThrow();
+        assertThat(reconciled.getEciTaskId()).isEqualTo(taskId);
+        assertThat(reconciled.isEciCleanupConfirmed()).isTrue();
+        assertThat(reconciled.isEciCancellationPending()).isFalse();
+        verify(eciManagerClient, never()).createTask(any());
+    }
+
+    @Test
+    void ambiguousCreateReusesTheOriginalSettingsAfterAdminChangesThem() {
+        var settingsService = Mockito.mock(TrainingSettingsService.class);
+        var original = new TrainingSettingsService.Settings(1000, true, true, TrainingProvider.ALIYUN,
+                new TrainingSettingsService.Aliyun("registry.example/old:1", "", "ecs.old", 16, 60, 1, 8, 3600),
+                new TrainingSettingsService.Autodl("image", java.util.List.of("A10"), 122, 1, 4, 8, 16, 32, 100, 9000, "Container", false, 3600));
+        var updated = new TrainingSettingsService.Settings(2000, true, true, TrainingProvider.ALIYUN,
+                new TrainingSettingsService.Aliyun("registry.example/new:1", "", "ecs.new", 16, 60, 1, 8, 3600), original.autodl());
+        when(settingsService.get()).thenReturn(original, updated);
+        dispatchService.setTrainingSettingsService(settingsService);
+        try {
+            UUID jobId = queuedJob(1, "snapshot-test");
+            when(queueService.dequeueBlocking(anyLong())).thenReturn(jobId).thenReturn(jobId);
+            when(eciManagerClient.createTask(any()))
+                    .thenThrow(new ResourceAccessException("response lost"))
+                    .thenReturn(new EciManagerTaskResponse(UUID.randomUUID(), "STARTING"));
+            dispatchService.dispatchNext();
+            TrainingJob job = jobs.findById(jobId).orElseThrow();
+            job.setDispatchNextAttemptAt(Instant.now().minusSeconds(1));
+            jobs.saveAndFlush(job);
+            dispatchService.dispatchNext();
+            ArgumentCaptor<EciManagerTaskRequest> requests = ArgumentCaptor.forClass(EciManagerTaskRequest.class);
+            verify(eciManagerClient, times(2)).createTask(requests.capture());
+            assertThat(requests.getAllValues().get(1)).isEqualTo(requests.getAllValues().get(0));
+            assertThat(requests.getValue().env()).containsEntry("MAX_STEPS", "1000");
+            assertThat(requests.getValue().image()).isEqualTo("registry.example/old:1");
+        } finally {
+            dispatchService.setTrainingSettingsService(null);
+        }
     }
 
     /** Confirms an Aliyun job binds once and sends the ECI request with dataset keys. */
@@ -811,6 +879,7 @@ class TrainingDispatchServiceTest {
         assertThat(request.command()).containsExactly("/opt/3dgs/docker/entrypoint.sh");
         assertBootstrapInvocation(request.args());
         assertThat(request.env().get("ROOT_DIR")).isEqualTo("/data");
+        assertThat(request.env().get("MAX_STEPS")).isEqualTo("1000");
         assertThat(request.storage().mode()).isEqualTo("keys");
         EciManagerTaskRequest.Autodl autodl = request.autodl();
         assertThat(autodl.imageUuid()).isEqualTo("image-fixture-001");

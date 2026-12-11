@@ -7,5 +7,8 @@ CONFIG_DIR=/etc/xjicloud
 SERVICE_USER=xjicloud
 SERVICE_NAME=xjicloud-backend
 JAR_NAME=xjicloud-backend-1.0.0.jar
+MANAGER_JAR_NAME=eci-manager-1.0.0.jar
+# 容器模式必须设置发布后的双后端镜像及明确标签。
+# BACKEND_IMAGE=registry.example.com/xjicloud/backend:1.0.0
 JAVA_BIN=/usr/bin/java
 # PYTHON_BIN=/usr/bin/python3.9  # 需Python 3.8+及该解释器可导入PyYAML

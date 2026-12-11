@@ -38,6 +38,8 @@ DELETE /api/v1/datasets/{datasetId} 清理数据集前缀并删除资产、关�
 
 ## 开始、派发与观察
 
+AutoDL 的 `training.clouds.autodl.max-steps` 控制训练迭代步数，默认为 15000，必须为正整数；可在生产配置中覆盖并重启 backend。此配置不影响阿里云训练步数。
+
 1. POST /api/v1/datasets/{datasetId}/training 要求 READY。首次创建 QUEUED 任务；已有任务仅在 COMPLETED、FAILED 或 CANCELLED 且取消/清理均已收敛时重置同一条记录。新 attempt 更新 attempt 编号和 clientRequestId，清除旧云端状态、进度、错误和下载 URL；事务提交后入 Redis 队列。
 2. [Redis 队列](../services/backend/src/main/java/com/xjicloud/queue/RedisQueueService.java) 承载 jobId；[调度器](../services/backend/src/main/java/com/xjicloud/job/TrainingDispatchScheduler.java) 消费队列。backend 对任务加锁、记录 claim/请求证据，并把数据集资产 key 和输出 key 以 storage.mode=keys 发给 ECI Manager，使用每次 attempt 的稳定 clientRequestId。
 3. [ECI Manager 存储解析](../eci-manager/src/main/java/com/xjicloud/eci/task/storage/TaskStorageResolver.java) 为输入签发 GET、输出签发 PUT，将输入列表写入 XJI_INPUT_FILES_JSON，输出地址写入 XJI_OUTPUT_UPLOAD_URL。容器中的 [bootstrap](../eci-manager/scripts/3dgs-bootstrap.py) 下载输入，运行准备、COLMAP、训练步骤，并上传 PLY；容器不直接回调 backend。

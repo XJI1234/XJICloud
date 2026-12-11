@@ -1,6 +1,7 @@
 package com.xjicloud.job;
 
 import com.xjicloud.auth.UserAccount;
+import com.xjicloud.admin.TrainingSettingsService;
 import com.xjicloud.common.BusinessException;
 import com.xjicloud.job.dto.JobResponse;
 import com.xjicloud.oss.OssStorageService;
@@ -30,6 +31,10 @@ public class TrainingJobService {
     private final OssStorageService ossStorageService;
     private final RedisQueueService redisQueueService;
     private final JobProgressSseService jobProgressSseService;
+    private TrainingSettingsService settings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void configureTrainingSettings(TrainingSettingsService settings) { this.settings = settings; }
 
     public TrainingJobService(
             TrainingJobRepository trainingJobRepository,
@@ -74,13 +79,16 @@ public class TrainingJobService {
 
     @Transactional
     public JobResponse retryJob(UUID jobId) {
-        return retryJob(jobId, TrainingProvider.ALIYUN);
+        TrainingJob job = requireJobForUpdate(jobId);
+        return retryJob(jobId, job.getProvider() == null ? TrainingProvider.ALIYUN : job.getProvider());
     }
 
     /** 重试：为数据集开启新的当前执行，并记录本次选择的云服务商。 */
     @Transactional
     public JobResponse retryJob(UUID jobId, TrainingProvider provider) {
         TrainingJob job = requireJobForUpdate(jobId);
+        if (settings != null) provider = settings.resolveProvider(settings.get(), provider);
+        if (provider == null) throw new BusinessException("请选择训练供应商");
         if (job.getStatus() != JobStatus.FAILED && job.getStatus() != JobStatus.CANCELLED && job.getStatus() != JobStatus.COMPLETED) {
             throw new BusinessException("仅已完成、失败或已取消的任务可重试");
         }
@@ -111,6 +119,7 @@ public class TrainingJobService {
         job.setDispatchClaimToken(null);
         job.setDispatchClaimedAt(null);
         job.setDispatchRequestSentAt(null);
+        job.setDispatchRequestSnapshot(null);
         job.setDispatchEnqueuedAt(Instant.now());
         job.setDispatchNextAttemptAt(null);
         job.setEciCancellationPending(false);

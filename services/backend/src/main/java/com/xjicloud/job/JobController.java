@@ -66,8 +66,9 @@ public class JobController {
             @PathVariable UUID datasetId,
             @RequestBody(required = false) StartTrainingRequest request
     ) {
+        String provider = request == null ? null : request.provider();
         return ApiResponse.ok(datasetService.start(user, datasetId,
-                TrainingProvider.parse(request == null ? null : request.provider())));
+                provider == null || provider.isBlank() ? null : TrainingProvider.parse(provider)));
     }
 
     @GetMapping("/jobs/{jobId}")
