@@ -19,7 +19,7 @@ training:
       # 官方 gpu_name_set：可调度 GPU 型号，例如 ["RTX 4090"]
       gpu-name-set: ["NVIDIA GeForce RTX 4090"]
       # 官方 cuda_v，如 118
-      cuda-version: 122
+      cuda-version: 128
       gpu-count: 1
       cpu-num-from: 8
       cpu-num-to: 32

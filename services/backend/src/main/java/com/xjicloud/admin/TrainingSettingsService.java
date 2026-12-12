@@ -97,7 +97,7 @@ public class TrainingSettingsService {
         validateForSave(settings, null);
     }
 
-    private void validateForSave(Settings settings, Settings previous) {
+    void validateForSave(Settings settings, Settings previous) {
         if (settings == null || settings.maxSteps() < 1 || settings.maxSteps() > 1000000
                 || settings.aliyun() == null || settings.autodl() == null) {
             throw new BusinessException("训练步数必须在 1 至 1000000 之间，且供应商配置不能为空");
@@ -130,7 +130,9 @@ public class TrainingSettingsService {
             if (d.gpuNameSet() == null || d.gpuNameSet().isEmpty() || d.gpuNameSet().size() > 16)
                 throw new BusinessException("请提供 AutoDL GPU 型号");
             d.gpuNameSet().forEach(name -> text(name, "GPU 型号", 128));
-            if (d.cudaVersion() <= 0 || d.gpuCount() < 1 || d.gpuCount() > 64 || d.cpuNumFrom() < 1
+            if (d.cudaVersion() < 111 || d.cudaVersion() > 1000)
+                throw new BusinessException("AutoDL CUDA 版本须在 11.1 至 100.0 之间（编码 111 至 1000）");
+            if (d.gpuCount() < 1 || d.gpuCount() > 64 || d.cpuNumFrom() < 1
                     || d.cpuNumTo() < d.cpuNumFrom() || d.memorySizeFromGib() < 1
                     || d.memorySizeToGib() < d.memorySizeFromGib() || d.priceFromMilli() < 1
                     || d.priceToMilli() < d.priceFromMilli() || d.maxRuntimeSeconds() < 1
@@ -151,7 +153,17 @@ public class TrainingSettingsService {
                         d.getMaxRuntimeSeconds(), autodlMaxSteps));
     }
     private Settings parse(String json) {
-        try { return mapper.readValue(json, Settings.class); }
+        try {
+            var root = mapper.readTree(json);
+            if (root == null) throw new IllegalStateException("训练配置无法读取");
+            var autodl = root.path("autodl");
+            // Older persisted documents predate this field. Do not replace an explicit zero.
+            if (autodl instanceof com.fasterxml.jackson.databind.node.ObjectNode object
+                    && !object.has("maxSteps")) {
+                object.put("maxSteps", 15000);
+            }
+            return mapper.treeToValue(root, Settings.class);
+        }
         catch (JsonProcessingException ex) { throw new IllegalStateException("训练配置无法读取", ex); }
     }
     private String write(Settings settings) {

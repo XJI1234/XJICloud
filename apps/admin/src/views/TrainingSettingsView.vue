@@ -20,7 +20,7 @@ const aliyunFields: [keyof Aliyun, string, string][] = [
   ['shmSizeGib', '共享内存 GiB', 'number'], ['maxRuntimeSeconds', '最长运行秒数', 'number'],
 ]
 const autodlFields: [keyof Omit<Autodl, 'gpuNameSet' | 'reuseContainer'>, string, string][] = [
-  ['imageUuid', '镜像 UUID', 'text'], ['cudaVersion', 'CUDA 版本代码', 'number'], ['gpuCount', 'GPU 数量', 'number'],
+  ['imageUuid', '镜像 UUID', 'text'], ['cudaVersion', 'CUDA 版本代码（111～1000，例如 128 表示 12.8）', 'number'], ['gpuCount', 'GPU 数量', 'number'],
   ['cpuNumFrom', '最少 CPU', 'number'], ['cpuNumTo', '最多 CPU', 'number'],
   ['memorySizeFromGib', '最少内存 GiB', 'number'], ['memorySizeToGib', '最多内存 GiB', 'number'],
   ['priceFromMilli', '最低价格（厘）', 'number'], ['priceToMilli', '最高价格（厘）', 'number'],
@@ -58,7 +58,7 @@ onMounted(load)
 <template>
   <section>
     <h1>训练供应商与配置</h1>
-    <p>用户明确选择供应商；未选择时使用默认项。禁用只阻止新任务和新一轮重试，已排队或运行的任务继续执行。</p>
+    <p>用户发起训练时使用默认供应商。禁用只阻止新任务和新一轮重试，已排队或运行的任务继续执行。</p>
     <p>凭据测试为只读检查，不能证明 GPU 库存、镜像拉取或完整训练可用。</p>
     <p v-if="error" role="alert">{{ error }} <button type="button" @click="load">刷新配置</button></p>
     <p v-if="message" role="status">{{ message }}</p>
@@ -74,7 +74,7 @@ onMounted(load)
       <fieldset><legend>AutoDL 私有云</legend>
         <label><input v-model="view.settings.autodlEnabled" type="checkbox"> 启用</label>
         <p><label>GPU 型号（逗号分隔） <input v-model="gpuNames" type="text"></label></p>
-        <p v-for="[key, label, type] in autodlFields" :key="key"><label>{{ label }} <input v-model="view.settings.autodl[key]" :type="type"></label></p>
+        <p v-for="[key, label, type] in autodlFields" :key="key"><label>{{ label }} <input v-model="view.settings.autodl[key]" :type="type" :min="key === 'cudaVersion' ? 111 : undefined" :max="key === 'cudaVersion' ? 1000 : undefined" :step="key === 'cudaVersion' ? 1 : undefined"></label></p>
         <p><label><input v-model="view.settings.autodl.reuseContainer" type="checkbox"> 复用容器</label></p>
         <button type="button" @click="check('AUTODL')">测试当前凭据</button> {{ checks.AUTODL }}
       </fieldset>

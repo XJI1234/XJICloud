@@ -56,13 +56,24 @@ public class AutodlDeploymentProvider implements EciProvider {
 
     @Override
     public String create(CreateSpec spec, String clientToken) {
+        return create(spec, clientToken, true);
+    }
+
+    /** 仅供生命周期处理器在持久化首次调用标记后使用。 */
+    public String createFirstAttempt(CreateSpec spec, String clientToken) {
+        return create(spec, clientToken, false);
+    }
+
+    private String create(CreateSpec spec, String clientToken, boolean reconcileFirst) {
         AutodlDeploymentSpec autodl = spec.autodl();
         if (autodl == null) {
             throw rejected("AutoDL 创建参数缺失（autodl 为空）");
         }
         String imageUuid = requireText(autodl.imageUuid(), "imageUuid");
         requireGpuNames(autodl);
-        requirePositive(autodl.cudaVersion(), "cudaVersion");
+        if (autodl.cudaVersion() == null || autodl.cudaVersion() < 111 || autodl.cudaVersion() > 1000) {
+            throw rejected("AutoDL cudaVersion 须在 111 至 1000 之间（11.1 至 100.0）");
+        }
         requirePositive(autodl.gpuCount(), "gpuCount");
         requireRange(autodl.cpuNumFrom(), autodl.cpuNumTo(), "cpuNum");
         requireRange(autodl.memorySizeFromGiB(), autodl.memorySizeToGiB(), "memorySize");
@@ -75,9 +86,11 @@ public class AutodlDeploymentProvider implements EciProvider {
         String name = deploymentName(spec, clientToken);
         // 创建结果不确定（超时/断连/进程中断）时不得重复创建计费部署：
         // 以执行绑定的部署名做持久对账，查到本次执行已创建的部署就直接复用其 uuid。
-        String reconciled = findDeploymentUuidByName(name);
-        if (reconciled != null) {
-            return reconciled;
+        if (reconcileFirst) {
+            String reconciled = findDeploymentUuidByName(name);
+            if (reconciled != null) {
+                return reconciled;
+            }
         }
 
         ObjectNode body = objectMapper.createObjectNode();
@@ -104,7 +117,7 @@ public class AutodlDeploymentProvider implements EciProvider {
         JsonNode data = response.path("data");
         String deploymentUuid = data.path("deployment_uuid").asText("");
         if (deploymentUuid.isBlank()) {
-            throw new CloudOperationException("AutoDL 创建部署未返回 deployment_uuid", CloudOperationKind.REJECTED);
+            throw new CloudOperationException("AutoDL 创建部署未返回 deployment_uuid，创建结果未知", CloudOperationKind.UNKNOWN_OUTCOME);
         }
         return deploymentUuid;
     }
@@ -125,6 +138,11 @@ public class AutodlDeploymentProvider implements EciProvider {
                 item -> name.equals(item.path("name").asText("")),
                 "AutoDL 对账部署列表");
         return deployment == null ? null : deployment.path("uuid").asText("");
+    }
+
+    /** 查询已提交的创建请求；取消后不得再调用创建接口。 */
+    public String reconcileCreate(CreateSpec spec, String clientToken) {
+        return findDeploymentUuidByName(deploymentName(spec, clientToken));
     }
 
     /**
@@ -320,6 +338,10 @@ public class AutodlDeploymentProvider implements EciProvider {
         String code = root.path("code").asText("");
         if (!"Success".equals(code)) {
             String message = root.path("msg").asText("");
+            if ("AutoDL 创建部署".equals(operation) && "RecordNotFoundError".equals(code)
+                    && message.contains("私有镜像不存在")) {
+                throw new CloudOperationException("AutoDL 私有镜像不存在，请检查镜像 UUID 和所属账户", CloudOperationKind.REJECTED);
+            }
             if (isDocumentedAbsence(response.body())) {
                 throw new AutodlNotFoundException();
             }

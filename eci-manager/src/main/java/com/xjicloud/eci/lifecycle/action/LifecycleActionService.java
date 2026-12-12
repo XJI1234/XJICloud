@@ -187,12 +187,19 @@ public class LifecycleActionService {
     /** Persist the ambiguity marker before invoking the external Create API when the lease is valid. */
     @Transactional
     public boolean markCreateCallStarted(UUID actionId, UUID leaseToken) {
-        LifecycleActionEntity action = repository.findForUpdateById(actionId).orElse(null);
-        if (!hasLease(action, leaseToken)) {
-            return false;
-        }
+        LockedCreate locked = lockCreateInstanceAndAction(actionId);
+        LifecycleActionEntity action = locked == null ? null : locked.action();
+        EciInstanceEntity instance = locked == null ? null : locked.instance();
+        if (instance == null || !hasLease(action, leaseToken)) return false;
         if (action.getCreateCallStartedAt() != null) {
-            return true;
+            // ECI reconciles with its original idempotency token. AutoDL uses list-only reconciliation.
+            return instance.getStatus() != InstanceStatus.TERMINATED
+                    && !"AUTODL".equalsIgnoreCase(instance.getProvider());
+        }
+        if (instance.getStatus() == InstanceStatus.STOPPING || instance.getStatus() == InstanceStatus.TERMINATED) {
+            cancelCreateAction(action, clock.instant());
+            repository.save(action);
+            return false;
         }
         Instant now = clock.instant();
         action.setCreateCallStartedAt(now);
@@ -253,12 +260,15 @@ public class LifecycleActionService {
 
     @Transactional
     public void retryCreate(UUID actionId, UUID leaseToken, String error) {
-        LifecycleActionEntity action = repository.findForUpdateById(actionId).orElse(null);
-        if (!hasLease(action, leaseToken)) {
+        LockedCreate locked = lockCreateInstanceAndAction(actionId);
+        LifecycleActionEntity action = locked == null ? null : locked.action();
+        EciInstanceEntity instance = locked == null ? null : locked.instance();
+        if (instance == null || !hasLease(action, leaseToken)) {
             return;
         }
         Instant now = clock.instant();
         int attempts = action.getAttemptCount() + 1;
+        String previousError = action.getLastError();
         action.setStatus(LifecycleActionStatus.WAITING);
         action.setAttemptCount(attempts);
         action.setNextAttemptAt(LifecycleActionBackoff.nextAttemptAt(now, attempts,
@@ -268,6 +278,16 @@ public class LifecycleActionService {
         action.setLeaseToken(null);
         action.setLeaseUntil(null);
         action.setUpdatedAt(now);
+        boolean missingImage = (error != null && error.contains("私有镜像不存在"))
+                || (previousError != null && previousError.contains("私有镜像不存在"));
+        String visible = missingImage ? "AutoDL 私有镜像不存在，请检查镜像 UUID 和所属账户"
+                : error != null && error.contains("鉴权失败") ? "云服务鉴权失败，请检查凭据及权限"
+                : error != null && error.contains("仅查询云端部署")
+                        ? "云端创建结果未确认，请检查部署列表后处理"
+                        : "云服务请求未完成，系统正在重试；请检查服务状态及管理器日志";
+        instance.recordCloudObservation(instance.getCloudStatus(), visible);
+        instance.setUpdatedAt(now);
+        instanceRepository.save(instance);
         repository.save(action);
     }
 

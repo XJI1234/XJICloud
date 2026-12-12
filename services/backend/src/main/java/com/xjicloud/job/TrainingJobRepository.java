@@ -30,6 +30,11 @@ public interface TrainingJobRepository extends JpaRepository<TrainingJob, UUID> 
 
     List<TrainingJob> findAllByOrderByCreatedAtDesc();
 
+    @Query("select count(j) > 0 from TrainingJob j where j.status in (PENDING, UPLOADING, QUEUED, RUNNING) "
+            + "or j.eciCancellationPending = true or (j.eciCleanupConfirmed = false and "
+            + "(j.eciTaskId is not null or j.dispatchRequestSentAt is not null))")
+    boolean hasUnfinishedTraining();
+
     long countByStatus(JobStatus status);
 
     List<TrainingJob> findByStatusIn(Collection<JobStatus> statuses);

@@ -162,7 +162,7 @@ class AutoDlAdminHttpContractTest {
                 "maxRuntimeSeconds"
         );
 
-        assertField(fieldByKey(fields, "imageUuid"), "valid", "database", "image-db-001");
+        assertField(fieldByKey(fields, "imageUuid"), "valid", "configuration-file", "config-file-image");
         assertField(fieldByKey(fields, "gpuNameSet"), "valid", "configuration-file", "Config File GPU");
         assertField(fieldByKey(fields, "gpuCount"), "valid", "configuration-file", "1");
         assertField(fieldByKey(fields, "cudaVersion"), "valid", "configuration-file", "118");
@@ -226,10 +226,10 @@ class AutoDlAdminHttpContractTest {
         assertThat(fieldByKey(fields, "maxRuntimeSeconds").path("value").isNull()).isTrue();
     }
 
-    /** system_config 显式空值仍显示空值，并保留数据库来源。 */
+    /** 旧的单项数据库值不影响实际派发配置，也不能覆盖诊断显示。 */
     @Test
     @WithMockUser(roles = "ADMIN")
-    void taskDefaultsPreserveDatabaseSourceForExplicitEmptyValue() throws Exception {
+    void taskDefaultsIgnoreObsoleteIndividualDatabaseOverride() throws Exception {
         jdbcTemplate.update(
                 "insert into system_config (config_key, config_value, updated_at) values (?, ?, current_timestamp)",
                 TASK_DEFAULTS_DB_KEY,
@@ -245,9 +245,9 @@ class AutoDlAdminHttpContractTest {
                 "imageUuid"
         );
         assertThat(imageUuid.path("value").isTextual()).isTrue();
-        assertThat(imageUuid.path("value").textValue()).isEmpty();
-        assertThat(imageUuid.path("status").asText()).isEqualTo("missing");
-        assertThat(imageUuid.path("source").asText()).isEqualTo("database");
+        assertThat(imageUuid.path("value").textValue()).isEqualTo("config-file-image");
+        assertThat(imageUuid.path("status").asText()).isEqualTo("valid");
+        assertThat(imageUuid.path("source").asText()).isEqualTo("configuration-file");
     }
 
     /** 诊断组合 8081 可达性、地址来源、脱敏当前 Token、完整默认值键和最近失败测通结果。 */
@@ -315,7 +315,7 @@ class AutoDlAdminHttpContractTest {
                 "training.clouds.autodl.max-runtime-seconds"
         );
         Map<String, String> expectedSources = Map.ofEntries(
-                Map.entry("training.clouds.autodl.image-uuid", "database"),
+                Map.entry("training.clouds.autodl.image-uuid", "configuration-file"),
                 Map.entry("training.clouds.autodl.gpu-name-set", "configuration-file"),
                 Map.entry("training.clouds.autodl.gpu-count", "configuration-file"),
                 Map.entry("training.clouds.autodl.cuda-version", "configuration-file"),

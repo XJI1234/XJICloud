@@ -77,7 +77,7 @@ class DatasetTrainingApiTest {
     }
 
     @Test
-    void providerPolicyRoutesDefaultAndRejectsDisabledExplicitChoice() throws Exception {
+    void providerPolicyIgnoresLegacyExplicitChoice() throws Exception {
         var view = settings.view();
         var s = view.settings();
         var validAutodl = new TrainingSettingsService.Autodl("test-image", java.util.List.of("A10"), 122,
@@ -89,8 +89,8 @@ class DatasetTrainingApiTest {
         String path = "/api/v1/datasets/" + id + "/training";
         mvc.perform(post(path).servletPath(path).header("Authorization", authorization)
                 .contentType("application/json").content("{\"provider\":\"ALIYUN\"}"))
-                .andExpect(status().isConflict());
-        assertThat(postJson(path, "{}").path("provider").asText()).isEqualTo("AUTODL");
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.provider").value("AUTODL"));
     }
 
     @Test

@@ -4,7 +4,7 @@
 >
 > 容器镜像由维护者从仓库根目录构建：`docker buildx build --provenance=false --sbom=false --output=type=docker -f deploy/Dockerfile.backend -t <仓库>/<镜像>:<标签> .`，再推送到镜像仓库。该参数关闭附加证明清单，以兼容不接受 OCI attestation 的 ACR；如需供应链证明，应另行保存。复制 `deploy/config/deploy.conf.example` 为 `deploy/config/deploy.conf`，填写 `BACKEND_IMAGE`；随后执行 `sudo ./deploy/deploy-backend.sh --mode container`。本地模式执行 `sudo ./deploy/deploy-backend.sh --mode local`。非交互部署先准备 `deploy/config/application-prod.yml`，再执行 `install --mode container --non-interactive`。部署会拉取镜像并等待两个健康检查；构建不会推送镜像。
 >
-> 构建节点访问 Docker Hub 受限时，可先从可信镜像站拉取相同的 `maven:3.9-eclipse-temurin-17` 和 `eclipse-temurin:17-jre`，并重新标记为上述名称，再执行构建。WSL 中若构建容器无法解析 Maven 中央仓库，可在构建命令增加 `--network=host`；这只影响构建过程的网络。隔离冒烟测试为 `bash deploy/tests/smoke_combined.sh`，会临时启动测试 PostgreSQL、Redis 和双后端，并占用本机 15432、16379、18080、18081 端口。
+> 构建节点访问 Docker Hub 受限时，可先从可信镜像站拉取相同的 `maven:3.9-eclipse-temurin-17` 和 `eclipse-temurin:17-jre`，并重新标记为上述名称，再执行构建。WSL 中若构建容器无法解析 Maven 中央仓库，可在构建命令增加 `--network=host`；这只影响构建过程的网络。隔离冒烟测试为 `bash deploy/tests/smoke_combined.sh`，会临时启动测试 PostgreSQL、Redis 和双后端，并占用本机 35432、36379、38080、38081 端口。
 >
 > 首次向导自动生成服务间 API key（已有值保留），填写地域、VPC、交换机、安全组和训练镜像；云资源也可通过管理员界面配置。OSS 公网、ECI 内网和 AutoDL 地址分别填写，云访问密钥可在管理端选用。manager H2 和凭据包含敏感数据，应限制存储目录权限，升级前停机备份数据库和生产配置。现有 PostgreSQL 升级仍须先确认完整目标 schema 并执行适用迁移；脚本不迁移旧数据。模式切换前先停止旧服务，避免端口与数据库同时被占用。训练云的完整资源默认值仍按 §4.3 配置。
 
@@ -1083,3 +1083,12 @@ sudo ./deploy/k8s/scripts/validate-local.sh
 ```
 
 134/135 加入 Agent 后执行 `label-nodes.sh`；生产 ACK 使用 `deploy/k8s/overlays/aliyun/`，ECI 镜像配置与运行参数见 `overlays/aliyun/CCI.md`。
+
+
+## 配置备份和恢复
+
+双服务容器入口为两个进程生成临时 XJI_BACKUP_CHANNEL。管理端「备份/恢复」使用管理员自设密码（12～1024 字符），将配置和凭据加密为一个 XJICFG01 文件。密码丢失无法找回。使用 HTTPS。备份不含业务数据、管理员账号库、训练记录、模型和云对象。
+
+先预览，再在 5 分钟内确认。运行项按配置名或凭据名合并，覆盖同名项，缺少的保留，未知版本拒绝。恢复前结束任务并暂停修改。若跨服务回滚未确认，暂停训练并对照原备份重新预览，核对两端当前凭据和 OSS 配置。恢复前请先导出当前状态。
+
+启动配置为只读挂载。安装 Python 3、PyYAML 和 cryptography 后，用 `python3 deploy/restore_config.py 文件.xjicfg 新目录` 交互解密。仅使用可信备份。目录中的两个 YAML 和 effective.json 含明文凭据，仅限运维人员读取。核对目标主机数据库、数据目录、JWT 和环境覆盖，备份原 YAML，替换两个挂载源，再用原 Compose 项目执行 `docker compose up -d --force-recreate`。验证两个健康接口，JWT 发生变化时重新登录。故障时换回原文件并重新创建容器。effective.json 仅供核对，不直接加载。

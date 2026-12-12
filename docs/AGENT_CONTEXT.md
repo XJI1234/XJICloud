@@ -13,7 +13,7 @@
 
 **XJICloud** 是一套 **3D Gaussian Splatting（3DGS）建模解决方案云平台**：
 
-- 用户通过 Web 上传图片数据集 → 选择阿里云 ECI 或 AutoDL 私有云弹性部署进行 GPU 容器训练 → 下载产出模型（PLY）
+- 用户通过 Web 上传图片数据集 → 使用管理端配置的云供应商进行 GPU 容器训练 → 下载产出模型（PLY）
 - 用户上传 / 管理 **PLY/SPZ** 模型，用 **Native3DGS WebGPU SDK** 只读查看，用 **SuperSplat** iframe 做高级编辑
 - 管理员通过独立 **Vue Admin 面板** 配置 OSS、监控 Worker 与训练任务
 
@@ -174,7 +174,7 @@ users 增加可空唯一 phone、email、organization、profile_completed_at。�
    → COMPLETED 后 GET /api/v1/jobs/{id} 拿 presigned 下载 URL
 ```
 
-**服务商与执行标识：** `TrainingJob.provider` 保存当前执行选择的 `ALIYUN` 或 `AUTODL`，API 省略选择时使用管理端默认值，未保存配置时为 `AUTODL`。一个数据集最多有一个活跃执行；手动重试复用 `jobId`，但生成新的 `client_request_id`（数据库字段）、`clientRequestId`（8081 请求字段），任务详情以 `executionId` 返回同一个值。自动派发重试和恢复则继续使用当前服务商和同一个执行标识，不是新执行；取消或清理尚未确认时不能手动重试。
+**服务商与执行标识：** `TrainingJob.provider` 保存当前执行使用的 `ALIYUN` 或 `AUTODL`，用户训练接口使用管理端默认值，未保存配置时为 `AUTODL`。一个数据集最多有一个活跃执行；手动重试复用 `jobId`，但生成新的 `client_request_id`（数据库字段）、`clientRequestId`（8081 请求字段），任务详情以 `executionId` 返回同一个值。自动派发重试和恢复则继续使用当前服务商和同一个执行标识，不是新执行；取消或清理尚未确认时不能手动重试。
 
 按 [AutoDL 私有云弹性部署 API 官方文档](https://private.autodl.com/docs/esd_api_doc/)，`image_uuid` 是镜像标识；创建响应的 `deployment_uuid` 和列表项的 `uuid` 是云部署资源标识，不是应用的 `executionId`。此处只记录文档契约，真实云端行为仍待验收。
 
@@ -252,7 +252,7 @@ ECI 派发失败或配置缺失时，backend 将 `dispatch_next_attempt_at` 持�
 | POST | `/projects/{id}/datasets` | 创建上传中数据集并返回 presigned URLs |
 | GET | `/projects/{id}/datasets` | 数据集列表与可选训练任务摘要 |
 | POST | `/datasets/{datasetId}/complete` | 确认上传完成，不入队 |
-| POST | `/datasets/{datasetId}/training` | 显式开始或重新训练；可传 `{ "provider": "ALIYUN" }` 或 `{ "provider": "AUTODL" }`，省略时使用管理端默认供应商（初始为 `AUTODL`）；关闭的供应商拒绝新执行；复用任务记录但开启新执行 |
+| POST | `/datasets/{datasetId}/training` | 显式开始或重新训练；使用管理端默认供应商（初始为 `AUTODL`），旧客户端传入的 provider 不生效；复用任务记录但开启新执行 |
 | DELETE | `/datasets/{datasetId}` | 先清理 OSS 前缀，再删除数据集及关联记录 |
 | GET | `/jobs/{id}` | 任务详情含当前 `provider` 与 `executionId` |
 | GET | `/jobs/{id}/events` | **SSE** 进度（需 Authorization，前端用 fetch 流式读） |
@@ -312,6 +312,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f services/backend/db/migration/V202611
 | 方法 | 路径 |
 |------|------|
 | POST | `/admin/auth/login` | 公开 |
+| POST | `/admin/config-backup/export`、`/preview`、`/restore` 密码加密备份、脱敏差异、凭一次性预览票据合并运行配置。启动项见 Deploy.md |
 | GET | `/admin/dashboard` |
 | GET/PUT | `/admin/oss` |
 | GET/PUT | `/admin/training-settings`（供应商开关、默认路由与训练配置；PUT 带 revision 防止覆盖并发修改） |

@@ -237,7 +237,7 @@ RUNNING → STOPPING → TERMINATED
 | `provider` | string | 否 | `ECI`（默认）或 `AUTODL`；其他值（含 `ALIYUN`）不受支持 |
 | `autodl.imageUuid` | string | AUTODL | 私有镜像 UUID |
 | `autodl.gpuNameSet` | string[] | AUTODL | GPU 型号范围 |
-| `autodl.cudaVersion` | integer | AUTODL | CUDA 版本编码，如 `118` |
+| `autodl.cudaVersion` | integer | AUTODL | CUDA 版本编码，范围 `111`～`1000`（11.1～100.0），如 `128` 表示 12.8 |
 | `autodl.gpuCount` | integer | AUTODL | GPU 数量 |
 | `autodl.cpuNumFrom` / `cpuNumTo` | integer | AUTODL | CPU 范围（vCPU） |
 | `autodl.memorySizeFromGiB` / `memorySizeToGiB` | integer | AUTODL | 内存范围（GiB） |
