@@ -201,9 +201,9 @@ class TrainingExecutionBoundaryApiTest {
 
         postJson("/api/v1/jobs/" + jobId + "/cancel", "{}");
         JsonNode aliyun = postJson(path, "{\"provider\":\"ALIYUN\"}");
-        assertThat(aliyun.path("provider").asText()).isEqualTo("ALIYUN");
+        assertThat(aliyun.path("provider").asText()).isEqualTo("AUTODL");
         assertThat(aliyun.path("executionId").asText()).isNotEqualTo(autodl.path("executionId").asText());
-        assertThat(job(jobId).path("provider").asText()).isEqualTo("ALIYUN");
+        assertThat(job(jobId).path("provider").asText()).isEqualTo("AUTODL");
 
         postJson("/api/v1/jobs/" + jobId + "/cancel", "{}");
         JsonNode fallback = postJson(path, "{}");
@@ -239,16 +239,15 @@ class TrainingExecutionBoundaryApiTest {
     }
 
     @Test
-    void anUnknownProviderIsRejectedWithoutStartingAnExecution() throws Exception {
+    void anUnknownLegacyProviderCannotOverrideServerPolicy() throws Exception {
         String datasetId = readyDataset("UnknownProvider");
         String path = "/api/v1/datasets/" + datasetId + "/training";
 
         String body = mvc.perform(post(path).servletPath(path).header("Authorization", authorization)
                         .contentType("application/json").content("{\"provider\":\"NOPE\"}"))
-                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
 
-        assertThat(json.readTree(body).path("message").asText()).contains("NOPE");
-        assertThat(rows().get(0).path("job").isNull()).as("nothing was started").isTrue();
+        assertThat(json.readTree(body).path("data").path("provider").asText()).isEqualTo("AUTODL");
     }
 
     @Test

@@ -1,6 +1,6 @@
 # XJICloud 云资源设计与调用手册
 
-训练配置由管理端 `/api/v1/admin/training-settings` 维护，未保存时使用部署配置。用户显式选择已启用的供应商；未指定时使用管理员设置的默认项，不按库存、价格自动选择，也不自动跨供应商故障转移。关闭供应商仅阻止新提交和新一轮重试，已排队或运行的执行继续处理；停用供应商的配置保持不变或更新为有效配置，以便尚未派发的排队任务继续执行；原本未配置的停用供应商可保持未配置。管理端重试保留原供应商。训练配置页可测试当前保存的凭据，凭据只读测试不能证明 GPU 库存、拉取镜像或端到端训练可用。
+训练配置由管理端 `/api/v1/admin/training-settings` 维护，未保存时使用部署配置。用户提交训练时使用管理员设置的默认供应商，不按库存、价格自动选择，也不自动跨供应商故障转移。关闭供应商仅阻止新提交和新一轮重试，已排队或运行的执行继续处理；停用供应商的配置保持不变或更新为有效配置，以便尚未派发的排队任务继续执行；原本未配置的停用供应商可保持未配置。管理端重试保留原供应商。训练配置页可测试当前保存的凭据，凭据只读测试不能证明 GPU 库存、拉取镜像或端到端训练可用。
 
 每次派发在网络请求前持久化完整请求快照；超时重试使用相同快照和 clientRequestId。升级前发出但尚未绑定云任务、且缺少快照的旧执行通过 clientRequestId 只读查找已有任务，绑定后正常轮询和取消；查询不到不能证明资源不存在，仍需人工核对。升级 PostgreSQL 时先执行 `services/backend/db/migration/V20261210_01__training_dispatch_request_snapshot.sql`；生产 `ddl-auto=validate` 不会自动新增字段，并需同时升级 eci-manager 才能使用按请求标识查询。
 
@@ -34,7 +34,7 @@ apps/web2 ──用户 JWT──> services/backend ──X-Api-Key──> eci-ma
 ## 3. 数据集训练路径
 
 1. 用户上传数据集到项目对应的 OSS 前缀并完成数据集确认；完成上传本身不启动训练。
-2. 用户调用 `POST /api/v1/datasets/{datasetId}/training`，请求可指定 `provider`：`ALIYUN` 或 `AUTODL`；省略时沿用 `ALIYUN`。
+2. 用户调用 `POST /api/v1/datasets/{datasetId}/training`，由管理端默认配置决定供应商。
 3. backend 对数据集和任务加锁，保证每个数据集最多一个活动执行；合规终态任务可复用任务记录开启新 attempt。每次执行保留 provider、attempt 和稳定请求关联标识，避免恢复时重复创建云任务。
 4. backend 调度器组装 provider 专属参数并通过 eci-manager 创建任务。输入与输出以 OSS key 交给 eci-manager，由它签发短期 URL 并注入容器运行环境。
 5. backend 轮询云任务并映射到产品任务状态；用户通过 `GET /api/v1/jobs/{jobId}` 或 SSE `GET /api/v1/jobs/{jobId}/events` 观察。SSE 是增量通知，REST 快照用于恢复和校正。
@@ -47,9 +47,6 @@ ECI 创建首次明确返回 `OperationDenied.NoStock` 时，任务失败并显�
 ```http
 POST /api/v1/datasets/{datasetId}/training
 Authorization: Bearer <USER_JWT>
-Content-Type: application/json
-
-{"provider":"AUTODL"}
 ```
 
 ```http
@@ -62,7 +59,7 @@ POST /api/v1/jobs/{jobId}/cancel
 Authorization: Bearer <USER_JWT>
 ```
 
-省略 body 或 provider 即使用默认 provider。训练失败/终止后，重新请求训练会再次选择 provider；数据集本身保留。数据集上传、OSS 前缀、状态映射和恢复细节见 [数据集训练派发说明](./DATASET_TRAINING_DISPATCH.md) 与 [AGENT_CONTEXT §4、§6](./AGENT_CONTEXT.md)。
+训练失败/终止后，重新请求训练会使用当时的默认供应商；数据集本身保留。数据集上传、OSS 前缀、状态映射和恢复细节见 [数据集训练派发说明](./DATASET_TRAINING_DISPATCH.md) 与 [AGENT_CONTEXT §4、§6](./AGENT_CONTEXT.md)。
 
 ## 4. eci-manager 能力与服务间 API
 

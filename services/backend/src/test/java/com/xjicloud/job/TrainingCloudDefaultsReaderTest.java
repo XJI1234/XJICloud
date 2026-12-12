@@ -73,6 +73,22 @@ class TrainingCloudDefaultsReaderTest {
     }
 
     @Test
+    void cudaVersionAcceptsInclusiveBoundsAndRejectsOutsideRange() {
+        TrainingCloudDefaults defaults = TrainingCloudDefaultsFixtures.defaults();
+        var autodl = defaults.getClouds().getAutodl();
+        var reader = new TrainingCloudDefaultsReader(defaults);
+        for (int version : new int[]{111, 1000}) {
+            autodl.setCudaVersion(version);
+            assertThat(reader.autodl().cudaVersion()).isEqualTo(version);
+        }
+        for (int version : new int[]{110, 1001}) {
+            autodl.setCudaVersion(version);
+            assertThatThrownBy(reader::autodl).isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("cuda-version");
+        }
+    }
+
+    @Test
     void missingAliyunInstanceTypeFailsWithLocatableReason() {
         TrainingCloudDefaults defaults = TrainingCloudDefaultsFixtures.defaults();
         defaults.getClouds().getAliyun().setInstanceType("");

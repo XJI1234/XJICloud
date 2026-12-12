@@ -47,7 +47,9 @@ public class TrainingCloudDefaultsReader {
         if (gpuNames.isEmpty()) {
             throw missing("AutoDL", "gpu-name-set");
         }
-        requirePositive(autodl.getCudaVersion(), "AutoDL", "cuda-version");
+        if (autodl.getCudaVersion() < 111 || autodl.getCudaVersion() > 1000) {
+            throw new IllegalArgumentException("AutoDL 默认配置非法: cuda-version 须在 111 至 1000 之间");
+        }
         requirePositive(autodl.getGpuCount(), "AutoDL", "gpu-count");
         requireRange(autodl.getCpuNumFrom(), autodl.getCpuNumTo(), "AutoDL", "cpu-num");
         requireRange(autodl.getMemorySizeFromGib(), autodl.getMemorySizeToGib(), "AutoDL", "memory-size");

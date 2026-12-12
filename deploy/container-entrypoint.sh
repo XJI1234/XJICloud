@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Only the two co-located processes share this per-start backup capability.
+export XJI_BACKUP_CHANNEL="$(cat /proc/sys/kernel/random/uuid)"
 
-java -jar /app/manager.jar --spring.profiles.active=cloud \
+# H2 automatic server mode otherwise requires the container hostname to resolve.
+java -Dh2.bindAddress=127.0.0.1 -jar /app/manager.jar --spring.profiles.active=cloud \
   --spring.config.additional-location=file:/etc/xjicloud/eci-manager.yml &
 manager_pid=$!
 java -jar /app/backend.jar --spring.profiles.active=prod \

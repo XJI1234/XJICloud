@@ -1,9 +1,9 @@
 package com.xjicloud.admin;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xjicloud.admin.dto.AutoDlDiagnosticsDtos.AutoDlTaskDefaultField;
 import com.xjicloud.admin.dto.AutoDlDiagnosticsDtos.AutoDlTaskDefaultProperty;
 import com.xjicloud.admin.dto.AutoDlDiagnosticsDtos.AutoDlTaskDefaultsResponse;
-import com.xjicloud.config.SystemConfig;
 import com.xjicloud.config.SystemConfigRepository;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -71,23 +71,44 @@ public class AutoDlTaskDefaultsService {
 
     /** 按固定键顺序读取数据库、环境变量或配置文件，并生成统一投影。 */
     private Map<PropertyKey, AutoDlTaskDefaultProperty> resolveProperties() {
-        List<String> keys = Arrays.stream(PropertyKey.values()).map(PropertyKey::fullKey).toList();
-        Map<String, SystemConfig> databaseValues = new LinkedHashMap<>();
-        systemConfigRepository.findAllById(keys)
-                .forEach(config -> databaseValues.put(config.getConfigKey(), config));
-
+        var runtime = systemConfigRepository.findById(TrainingSettingsService.KEY);
+        if (runtime.isPresent()) {
+            try {
+                var settings = new ObjectMapper().readValue(runtime.get().getConfigValue(), TrainingSettingsService.Settings.class);
+                var d = settings.autodl();
+                Map<PropertyKey, AutoDlTaskDefaultProperty> effective = new EnumMap<>(PropertyKey.class);
+                for (PropertyKey key : PropertyKey.values()) {
+                    Object value = switch (key) {
+                        case IMAGE_UUID -> d.imageUuid();
+                        case GPU_NAME_SET -> d.gpuNameSet() == null ? null : String.join(",", d.gpuNameSet());
+                        case GPU_COUNT -> d.gpuCount();
+                        case CUDA_VERSION -> d.cudaVersion();
+                        case CPU_NUM_FROM -> d.cpuNumFrom();
+                        case CPU_NUM_TO -> d.cpuNumTo();
+                        case MEMORY_SIZE_FROM_GIB -> d.memorySizeFromGib();
+                        case MEMORY_SIZE_TO_GIB -> d.memorySizeToGib();
+                        case PRICE_FROM_MILLI -> d.priceFromMilli();
+                        case PRICE_TO_MILLI -> d.priceToMilli();
+                        case DEPLOYMENT_TYPE -> d.deploymentType();
+                        case REUSE_CONTAINER -> d.reuseContainer();
+                        case MAX_RUNTIME_SECONDS -> d.maxRuntimeSeconds();
+                    };
+                    effective.put(key, parse(key, value == null ? null : value.toString(), DATABASE));
+                }
+                return effective;
+            } catch (java.io.IOException | NullPointerException ex) {
+                throw new IllegalStateException("训练配置无法读取", ex);
+            }
+        }
         Map<PropertyKey, AutoDlTaskDefaultProperty> properties = new EnumMap<>(PropertyKey.class);
         for (PropertyKey key : PropertyKey.values()) {
-            properties.put(key, resolve(key, databaseValues.get(key.fullKey())));
+            properties.put(key, resolve(key));
         }
         return properties;
     }
 
-    /** 按数据库、环境变量、配置文件的优先级解析单个属性。 */
-    private AutoDlTaskDefaultProperty resolve(PropertyKey key, SystemConfig databaseOverride) {
-        if (databaseOverride != null) {
-            return parse(key, databaseOverride.getConfigValue(), DATABASE);
-        }
+    /** 运行时配置未保存时，从实际生效的环境变量或配置文件读取。 */
+    private AutoDlTaskDefaultProperty resolve(PropertyKey key) {
         for (PropertySource<?> source : environment.getPropertySources()) {
             String name = source.getName().toLowerCase(Locale.ROOT);
             String origin = source instanceof SystemEnvironmentPropertySource
@@ -138,6 +159,9 @@ public class AutoDlTaskDefaultsService {
                     if (number == 0) {
                         status = MISSING;
                         reason = "值为 0，按未配置处理";
+                    } else if (key == PropertyKey.CUDA_VERSION && (number < 111 || number > 1000)) {
+                        status = INVALID;
+                        reason = "CUDA 版本编码须在 111 至 1000 之间（11.1 至 100.0）";
                     } else if (number < 0) {
                         status = INVALID;
                         reason = "必须为正整数";

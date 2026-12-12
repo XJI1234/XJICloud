@@ -249,6 +249,20 @@ public class TrainingDispatchService {
             if (enqueue) queue.enqueue(id);
         }
     }
+    private void reportPollFailure(TrainingJob snapshot, UUID taskId) {
+        transact(() -> {
+            TrainingJob job = locked(snapshot.getId());
+            if (job != null && matchesSnapshot(job, snapshot, taskId) && !job.isEciCleanupConfirmed()) {
+                String reason = "训练管理器请求失败，正在重试。请检查管理器健康状态和接口密钥";
+                if (!reason.equals(job.getComputeStatusReason())) {
+                    job.setComputeStatusReason(reason);
+                    save(job, Instant.now());
+                }
+            }
+            return null;
+        });
+    }
+
     public void pollBoundJobs() {
         for (TrainingJob snapshot : jobs.findByEciTaskIdNotNullAndStatusIn(BOUND)) {
             UUID taskId = snapshot.getEciTaskId();
@@ -261,6 +275,7 @@ public class TrainingDispatchService {
                         : eci.getTask(taskId);
             } catch (RuntimeException ex) {
                 if (!snapshot.isEciCancellationPending()) {
+                    reportPollFailure(snapshot, taskId);
                     log.warn("ECI status poll failed for training job {} ({})", snapshot.getId(),
                             ex.getClass().getSimpleName());
                     continue;
@@ -268,6 +283,7 @@ public class TrainingDispatchService {
                 try {
                     response = eci.getTask(taskId);
                 } catch (RuntimeException readFailure) {
+                    reportPollFailure(snapshot, taskId);
                     log.warn("Unable to confirm cancellation for ECI task {} (cancel={}, get={})", taskId,
                             ex.getClass().getSimpleName(), readFailure.getClass().getSimpleName());
                     continue;
@@ -375,7 +391,7 @@ public class TrainingDispatchService {
             boolean retry = dispatchable(job);
             job.setDispatchNextAttemptAt(retry ? now.plus(RETRY_BACKOFF) : null);
             if (retry) job.setMessage(reason != null ? reason : job.getStatus() == JobStatus.CANCELLED
-                    ? "正在确认并取消 ECI 任务" : "派发暂不可用，稍后重试");
+                    ? "正在确认并取消云端任务" : "派发暂不可用，稍后重试");
             save(job, now);
             return null;
         });
@@ -425,7 +441,7 @@ public class TrainingDispatchService {
         if (job.isEciCleanupConfirmed()) job.setEciCancellationPending(false);
 
         if (locallyCancelled) {
-            markCancelled(job, job.isEciCancellationPending() ? "正在确认 ECI 任务清理" : "任务已取消");
+            markCancelled(job, job.isEciCancellationPending() ? "正在确认云资源清理" : "任务已取消");
             return;
         }
         if (locallyFailed) {
@@ -466,7 +482,7 @@ public class TrainingDispatchService {
                 job.setErrorMessage(nonBlank(reason) ? reason : "训练失败");
             }
             case "CANCELLED" -> {
-                markCancelled(job, job.isEciCancellationPending() ? "正在确认 ECI 任务清理" : "任务已取消");
+                markCancelled(job, job.isEciCancellationPending() ? "正在确认云资源清理" : "任务已取消");
             }
             case "QUEUED", "PENDING", "STARTING" -> {
                 if (cancellationPending) {
@@ -483,7 +499,7 @@ public class TrainingDispatchService {
             }
             default -> {
                 if (cancellationPending) {
-                    markCancelled(job, "正在确认 ECI 任务清理");
+                    markCancelled(job, "正在确认云资源清理");
                 } else if (job.getStatus() != JobStatus.RUNNING) {
                     job.setStatus(JobStatus.QUEUED);
                     job.setStage("starting");

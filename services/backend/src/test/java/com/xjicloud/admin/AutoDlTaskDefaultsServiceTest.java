@@ -7,14 +7,52 @@ import static org.mockito.Mockito.when;
 
 import com.xjicloud.admin.dto.AutoDlDiagnosticsDtos.AutoDlTaskDefaultProperty;
 import com.xjicloud.config.SystemConfigRepository;
+import com.xjicloud.config.SystemConfig;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
 class AutoDlTaskDefaultsServiceTest {
+
+    @Test
+    void diagnosticsIdentifyCudaValuesOutsideSupportedRange() {
+        var environment = new MockEnvironment();
+        var repository = mock(SystemConfigRepository.class);
+        for (int version : new int[]{110, 111, 1000, 1001}) {
+            environment.getPropertySources().remove("config resource cuda-test");
+            environment.getPropertySources().addFirst(new MapPropertySource("config resource cuda-test",
+                    Map.of("training.clouds.autodl.cuda-version", Integer.toString(version))));
+            var cuda = propertyByKey(new AutoDlTaskDefaultsService(environment, repository).getProperties(),
+                    "training.clouds.autodl.cuda-version");
+            assertThat(cuda.status()).isEqualTo(version == 110 || version == 1001 ? "invalid" : "valid");
+        }
+    }
+
+    @Test
+    void savedRuntimeSettingsOverrideConfigurationFileInDiagnostics() {
+        MockEnvironment environment = new MockEnvironment();
+        environment.setProperty("training.clouds.autodl.cuda-version", "122");
+        SystemConfigRepository repository = mock(SystemConfigRepository.class);
+        SystemConfig config = new SystemConfig();
+        config.setConfigValue("""
+                {"maxSteps":1000,"aliyunEnabled":false,"autodlEnabled":true,
+                 "defaultProvider":"AUTODL","aliyun":{},"autodl":{
+                 "imageUuid":"image-new","gpuNameSet":["A10"],"cudaVersion":128,
+                 "gpuCount":1,"cpuNumFrom":1,"cpuNumTo":8,"memorySizeFromGib":1,
+                 "memorySizeToGib":32,"priceFromMilli":100,"priceToMilli":1000,
+                 "deploymentType":"Container","reuseContainer":false,"maxRuntimeSeconds":600,"maxSteps":1000}}
+                """);
+        when(repository.findById(TrainingSettingsService.KEY)).thenReturn(Optional.of(config));
+        var properties = new AutoDlTaskDefaultsService(environment, repository).getProperties();
+        var cuda = propertyByKey(properties, "training.clouds.autodl.cuda-version");
+        assertThat(cuda.value()).isEqualTo(128);
+        assertThat(cuda.source()).isEqualTo("database");
+        assertThat(propertyByKey(properties, "training.clouds.autodl.image-uuid").value()).isEqualTo("image-new");
+    }
 
     /** 真实缺失值保持 null，显式空值保持空串并保留来源。 */
     @Test

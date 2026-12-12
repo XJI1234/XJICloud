@@ -40,6 +40,7 @@ public final class FakeAutodlDeploymentApi implements AutoCloseable {
     private volatile int stopFailureStatus = 0;
     private volatile String stopFailureBody = "{}";
     private volatile int createFailureStatus = 0;
+    private volatile String createRejectionBody = null;
     private volatile int listFailureStatus = 0;
     private volatile String listBodyOverride = null;
     private volatile boolean echoToken = false;
@@ -102,6 +103,10 @@ public final class FakeAutodlDeploymentApi implements AutoCloseable {
         this.createFailureStatus = status;
     }
 
+    public void rejectCreate(String body) {
+        this.createRejectionBody = body;
+    }
+
     /** 令上游在 code/msg 里回显 Authorization 头（模拟 Token 泄漏）。 */
     public void echoTokenInErrors(boolean echo) {
         this.echoToken = echo;
@@ -145,6 +150,10 @@ public final class FakeAutodlDeploymentApi implements AutoCloseable {
             return;
         }
         if ("POST".equals(method) && AutodlDeploymentProvider.CREATE_PATH.equals(path)) {
+            if (createRejectionBody != null) {
+                write(exchange, 200, createRejectionBody);
+                return;
+            }
             String uuid = "autodl-dep-" + sequence.incrementAndGet();
             deployments.put(uuid, "running");
             deploymentNames.put(uuid, json.path("name").asText(""));

@@ -130,6 +130,18 @@ public class CloudResourceConfigService {
         return publishAfterCommit(toSnapshot(parseAll()));
     }
 
+    synchronized void restoreOverrides(Map<String, String> values) {
+        for (var entry : values.entrySet()) {
+            String key = entry.getKey();
+            String value = entry.getValue();
+            if (!AUTODL_BASE_URL_KEY.equals(key) && CloudResourceConfigDefinition.all().stream()
+                    .noneMatch(def -> def.key().equals(key))) throw new BusinessException("未知云配置项");
+            if (AUTODL_BASE_URL_KEY.equals(key)) value = normalizeAutodlBaseUrl(value);
+            repository.save(new CloudResourceConfigEntity(key, value, Instant.now()));
+        }
+        publishAfterCommit(toSnapshot(parseAll()));
+    }
+
     private CloudResourceConfigSnapshot save(CloudResourceConfigKey.Category category, Map<String, String> updates) {
         List<CloudResourceConfigDefinition> definitions = CloudResourceConfigDefinition.inCategory(category);
         for (String key : updates.keySet()) {

@@ -125,33 +125,30 @@ describe('dataset and training page', () => {
   })
 })
 
-describe('dataset training entry cloud selection', () => {
-  it('submits Aliyun by default from the existing start action', async () => {
+describe('dataset training entry server provider policy', () => {
+  it('starts without sending a provider', async () => {
     const { app, root, bodies } = await mountDatasetPage('READY')
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('My photos'))
       button(root, '开始训练')!.click()
       await vi.waitFor(() => expect(bodies).toContainEqual({
         path: '/api/v1/datasets/dataset-1/training',
-        body: JSON.stringify({ provider: 'ALIYUN' }),
+        body: null,
       }))
     } finally {
       app.unmount()
     }
   })
 
-  it('submits the AutoDL selection made for this execution', async () => {
+  it('does not offer a provider selector', async () => {
     const { app, root, bodies } = await mountDatasetPage('READY')
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('My photos'))
-      const select = root.querySelector('select') as HTMLSelectElement
-      select.value = 'AUTODL'
-      select.dispatchEvent(new Event('change'))
-      await vi.waitFor(() => expect(select.value).toBe('AUTODL'))
+      expect(root.querySelector('select')).toBeNull()
       button(root, '开始训练')!.click()
       await vi.waitFor(() => expect(bodies).toContainEqual({
         path: '/api/v1/datasets/dataset-1/training',
-        body: JSON.stringify({ provider: 'AUTODL' }),
+        body: null,
       }))
     } finally {
       app.unmount()
@@ -163,16 +160,13 @@ describe('dataset training entry cloud selection', () => {
     const { app, root, requests, bodies } = await mountDatasetPage('READY', { trainingRejection: rejection })
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('My photos'))
-      const select = root.querySelector('select') as HTMLSelectElement
-      select.value = 'AUTODL'
-      select.dispatchEvent(new Event('change'))
       button(root, '开始训练')!.click()
       await vi.waitFor(() => expect(root.textContent).toContain(rejection))
       expect(root.textContent).not.toContain('排队中')
       expect(root.textContent).toContain('未训练')
       expect(bodies).toContainEqual({
         path: '/api/v1/datasets/dataset-1/training',
-        body: JSON.stringify({ provider: 'AUTODL' }),
+        body: null,
       })
       expect(requests.filter(request => request.path === '/api/v1/projects/project-1/datasets')).toHaveLength(1)
     } finally {

@@ -36,6 +36,48 @@ class AutodlDeploymentProviderTest {
     }
 
     @Test
+    void missingPrivateImageIsAConfirmedRejection() {
+        api.rejectCreate("{\"code\":\"RecordNotFoundError\",\"msg\":\"私有镜像不存在\"}");
+        assertThatThrownBy(() -> provider.create(spec(), "client-token-1"))
+                .isInstanceOfSatisfying(CloudOperationException.class, ex -> {
+                    assertThat(ex.kind()).isEqualTo(CloudOperationKind.REJECTED);
+                    assertThat(ex.getMessage()).contains("私有镜像不存在");
+                });
+        assertThat(api.createdDeployments()).isZero();
+    }
+
+    @Test
+    void reconciliationOnlyQueriesAndDoesNotCreate() {
+        assertThat(provider.reconcileCreate(spec(), "unknown-execution")).isNull();
+        assertThat(api.requests("POST", AutodlDeploymentProvider.CREATE_PATH)).isEmpty();
+    }
+
+    @Test
+    void firstAttemptDoesNotDependOnDeploymentList() {
+        api.failListWith(500);
+        assertThat(provider.createFirstAttempt(spec(), "first-execution")).isEqualTo("autodl-dep-1");
+        assertThat(api.requests("POST", AutodlDeploymentProvider.LIST_PATH)).isEmpty();
+        assertThat(api.createdDeployments()).isEqualTo(1);
+    }
+
+    @Test
+    void cudaVersionRangeIsInclusiveAndSentWithoutConversion() {
+        for (int version : new int[]{110, 111, 1000, 1001}) {
+            var input = specWith(new AutodlDeploymentSpec("image-db8346e037", List.of("RTX 4090"), version, 1,
+                    4, 16, 16, 64, 100, 9000, "Container", true));
+            if (version == 110 || version == 1001) {
+                assertThatThrownBy(() -> provider.create(input, "cuda-" + version))
+                        .isInstanceOf(CloudOperationException.class).hasMessageContaining("cudaVersion");
+            } else {
+                provider.create(input, "cuda-" + version);
+                var requests = api.requests("POST", AutodlDeploymentProvider.CREATE_PATH);
+                assertThat(requests.get(requests.size() - 1).body().path("container_template").path("cuda_v").asInt())
+                        .isEqualTo(version);
+            }
+        }
+    }
+
+    @Test
     void createSendsOfficialContainerTemplateFields() {
         String uuid = provider.create(spec(), "client-token-1");
 

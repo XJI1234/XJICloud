@@ -6,6 +6,7 @@ import com.xjicloud.eci.instance.EciInstanceEntity;
 import com.xjicloud.eci.instance.EciInstanceRepository;
 import com.xjicloud.eci.instance.InstanceStatus;
 import com.xjicloud.eci.provider.CloudInstanceView;
+import com.xjicloud.eci.provider.AutodlDeploymentProvider;
 import com.xjicloud.eci.provider.CloudOperationException;
 import com.xjicloud.eci.provider.CloudOperationKind;
 import com.xjicloud.eci.provider.CreateSpec;
@@ -40,6 +41,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 
 @SpringBootTest(properties = {
         "eci.mock=true",
@@ -69,6 +71,29 @@ class CreateLifecycleActionProcessorTest {
 
     @MockBean
     private EciProvider provider;
+
+    @SpyBean
+    private AutodlDeploymentProvider autodlProvider;
+
+    @Test
+    void cancelledHistoricalAutodlAttemptWithoutMarkerOnlyReconciles() {
+        UUID instanceId = saveInstance(InstanceStatus.STOPPING, null, NOW);
+        EciInstanceEntity instance = instanceRepository.findById(instanceId).orElseThrow();
+        instance.setProvider("AUTODL");
+        instance.setAutodlSpecJson("{\"imageUuid\":\"image-1\",\"gpuNameSet\":[\"RTX 4090\"],\"cudaVersion\":128}");
+        instanceRepository.saveAndFlush(instance);
+        UUID actionId = saveCreate(instanceId, LifecycleActionPhase.CREATE_REQUEST,
+                LifecycleActionStatus.READY, 1, NOW, null);
+        doReturn(null).when(autodlProvider).reconcileCreate(any(CreateSpec.class), eq(instanceId.toString()));
+
+        processAt(actionId, NOW);
+
+        LifecycleActionEntity action = actionRepository.findById(actionId).orElseThrow();
+        assertThat(action.getStatus()).isEqualTo(LifecycleActionStatus.WAITING);
+        assertThat(action.getLastError()).contains("创建结果尚未确认");
+        verify(autodlProvider, never()).createFirstAttempt(any(CreateSpec.class), eq(instanceId.toString()));
+        verify(autodlProvider, never()).create(any(CreateSpec.class), eq(instanceId.toString()));
+    }
 
     @Test
     void createRequestRebuildsPersistedSpecAndWaitsForRunning() {
@@ -279,6 +304,25 @@ class CreateLifecycleActionProcessorTest {
 
         assertThat(actionRepository.findById(actionId).orElseThrow().getStatus())
                 .isEqualTo(LifecycleActionStatus.CANCELLED);
+        verify(provider, never()).create(any(CreateSpec.class), any(String.class));
+    }
+
+    @Test
+    void cancellationBetweenInstanceReadAndCreateMarkerPreventsProviderCreate() {
+        UUID instanceId = saveInstance(InstanceStatus.CREATING, null, NOW);
+        UUID actionId = saveCreate(instanceId, LifecycleActionPhase.CREATE_REQUEST,
+                LifecycleActionStatus.READY, 0, NOW, null);
+        UUID leaseToken = actionService.claim(actionId, NOW).orElseThrow().leaseToken();
+        doAnswer(invocation -> {
+            EciInstanceEntity instance = instanceRepository.findById(instanceId).orElseThrow();
+            instance.setStatus(InstanceStatus.STOPPING);
+            instanceRepository.saveAndFlush(instance);
+            return invocation.callRealMethod();
+        }).when(actionService).markCreateCallStarted(actionId, leaseToken);
+
+        processor.process(actionId, leaseToken);
+
+        assertThat(actionRepository.findById(actionId).orElseThrow().getCreateCallStartedAt()).isNull();
         verify(provider, never()).create(any(CreateSpec.class), any(String.class));
     }
 
