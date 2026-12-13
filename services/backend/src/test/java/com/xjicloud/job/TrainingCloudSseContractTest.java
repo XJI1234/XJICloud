@@ -86,6 +86,24 @@ class TrainingCloudSseContractTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void disconnectedClientCannotInterruptOtherProgressSubscribers() throws Exception {
+        var service = new JobProgressSseService(new ObjectMapper());
+        var id = UUID.randomUUID();
+        var closed = Mockito.mock(SseEmitter.class);
+        var healthy = Mockito.mock(SseEmitter.class);
+        var subscribers = (Map<UUID, CopyOnWriteArrayList<SseEmitter>>) ReflectionTestUtils.getField(service, "emitters");
+        subscribers.put(id, new CopyOnWriteArrayList<>(List.of(closed, healthy)));
+        Mockito.doThrow(new IllegalStateException("closed async context")).when(closed)
+                .send(Mockito.any(SseEmitter.SseEventBuilder.class));
+        service.publish(id, JobStatus.RUNNING, 50, "training", "progress");
+        service.publish(id, JobStatus.RUNNING, 60, "training", "progress");
+        Mockito.verify(closed, Mockito.never()).complete();
+        Mockito.verify(healthy, Mockito.times(2)).send(Mockito.any(SseEmitter.SseEventBuilder.class));
+        assertThat(subscribers.get(id)).containsExactly(healthy);
+    }
+
+    @Test
     void cancellationSseContainsPendingStateAndIsSentOnlyAfterTheTransactionCommits() {
         UUID jobId = runningJobWithEciTask();
         CapturingEmitter emitter = attachEmitter(jobId);

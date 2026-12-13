@@ -84,6 +84,7 @@ class CreateLifecycleActionProcessorTest {
         instanceRepository.saveAndFlush(instance);
         UUID actionId = saveCreate(instanceId, LifecycleActionPhase.CREATE_REQUEST,
                 LifecycleActionStatus.READY, 1, NOW, null);
+        doReturn(autodlProvider).when(autodlProvider).snapshot();
         doReturn(null).when(autodlProvider).reconcileCreate(any(CreateSpec.class), eq(instanceId.toString()));
 
         processAt(actionId, NOW);
@@ -93,6 +94,35 @@ class CreateLifecycleActionProcessorTest {
         assertThat(action.getLastError()).contains("创建结果尚未确认");
         verify(autodlProvider, never()).createFirstAttempt(any(CreateSpec.class), eq(instanceId.toString()));
         verify(autodlProvider, never()).create(any(CreateSpec.class), eq(instanceId.toString()));
+    }
+
+    @Test
+    void onlyRepeatedCompleteScansInOriginalScopeAllowDeleteToConverge() {
+        UUID instanceId = saveInstance(InstanceStatus.STOPPING, null, NOW.minusSeconds(600));
+        var instance = instanceRepository.findById(instanceId).orElseThrow();
+        instance.setProvider("AUTODL");
+        instanceRepository.saveAndFlush(instance);
+        UUID id = saveCreate(instanceId, LifecycleActionPhase.CREATE_REQUEST,
+                LifecycleActionStatus.READY, 4, NOW.minusSeconds(600), null);
+        var action = actionRepository.findById(id).orElseThrow();
+        action.setCreateScope("original");
+        actionRepository.saveAndFlush(action);
+        for (int pass = 0; pass < 4; pass++) {
+            action = actionRepository.findById(id).orElseThrow();
+            action.setNextAttemptAt(NOW);
+            if (pass == 3) action.setFirstAbsentAt(NOW.minusSeconds(31));
+            actionRepository.saveAndFlush(action);
+            var lease = actionService.claim(id, NOW).orElseThrow().leaseToken();
+            actionService.recordAutodlAbsence(id, lease, pass == 1 ? "different" : "original");
+            action = actionRepository.findById(id).orElseThrow();
+            if (pass < 3) assertThat(action.getStatus()).isEqualTo(LifecycleActionStatus.WAITING);
+            if (pass == 1) assertThat(action.getFirstAbsentAt()).isNull();
+            if (pass == 2) assertThat(action.getFirstAbsentAt()).isEqualTo(NOW);
+        }
+        assertThat(action.getStatus()).isEqualTo(LifecycleActionStatus.CANCELLED);
+        var delete = actionRepository.findByInstanceIdAndActionType(instanceId, LifecycleActionType.DELETE).orElseThrow();
+        processAt(delete.getId(), NOW);
+        assertThat(instanceRepository.findById(instanceId).orElseThrow().getStatus()).isEqualTo(InstanceStatus.TERMINATED);
     }
 
     @Test

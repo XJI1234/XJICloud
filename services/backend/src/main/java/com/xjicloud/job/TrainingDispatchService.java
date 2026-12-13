@@ -295,7 +295,11 @@ public class TrainingDispatchService {
             TrainingJobProgress progress = transact(() -> {
                 TrainingJob job = locked(snapshot.getId());
                 if (job == null || !matchesSnapshot(job, snapshot, taskId)) return null;
+                var before = TrainingJobProgress.from(job);
+                boolean confirmed = job.isEciCleanupConfirmed();
                 applySnapshot(job, polledResponse);
+                if (job.getStatus() == JobStatus.CANCELLED && confirmed == job.isEciCleanupConfirmed()
+                        && before.equals(TrainingJobProgress.from(job))) return null;
                 save(job, Instant.now());
                 return TrainingJobProgress.from(job);
             });

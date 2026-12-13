@@ -175,21 +175,30 @@ public class LifecycleActionProcessor {
         try {
             if (priorCreateMayHaveSucceeded
                     && providerFor(instance) instanceof AutodlDeploymentProvider autodl) {
-                String cloudId = autodl.reconcileCreate(spec, action.getClientToken());
+                var pinned = autodl.snapshot();
+                String scope = pinned.scopeFingerprint();
+                if (action.getCreateScope() != null && !action.getCreateScope().equals(scope)) {
+                    actionService.retryCreate(action.getId(), leaseToken, "AutoDL 创建凭据未核实");
+                    return;
+                }
+                String cloudId = pinned.reconcileCreate(spec, action.getClientToken());
                 if (cloudId == null) {
-                    actionService.retryCreate(action.getId(), leaseToken,
-                            "创建结果尚未确认，仅查询云端部署；请检查私有云部署列表");
+                    actionService.recordAutodlAbsence(action.getId(), leaseToken, scope);
                 } else {
                     actionService.acceptCreate(action.getId(), leaseToken, cloudId);
                 }
                 return;
             }
-            if (!actionService.markCreateCallStarted(action.getId(), leaseToken)) {
+            EciProvider target = providerFor(instance);
+            var pinned = target instanceof AutodlDeploymentProvider autodl ? autodl.snapshot() : null;
+            boolean started = pinned == null
+                    ? actionService.markCreateCallStarted(action.getId(), leaseToken)
+                    : actionService.markCreateCallStarted(action.getId(), leaseToken, pinned.scopeFingerprint());
+            if (!started) {
                 return;
             }
-            EciProvider target = providerFor(instance);
-            String cloudId = target instanceof AutodlDeploymentProvider autodl
-                    ? autodl.createFirstAttempt(spec, action.getClientToken())
+            String cloudId = pinned != null
+                    ? pinned.createFirstAttempt(spec, action.getClientToken())
                     : target.create(spec, action.getClientToken());
             actionService.acceptCreate(action.getId(), leaseToken, cloudId);
         } catch (CloudOperationException exception) {

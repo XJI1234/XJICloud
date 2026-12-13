@@ -54,6 +54,30 @@ public class AutodlDeploymentProvider implements EciProvider {
         this.httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
     }
 
+    // Pin both values for one operation, including all pages, even during a hot credential change.
+    public AutodlDeploymentProvider snapshot() {
+        String url = baseUrlSupplier.get();
+        String token = tokenSupplier.get();
+        return new AutodlDeploymentProvider(url, token, objectMapper, httpClient);
+    }
+
+    private AutodlDeploymentProvider(String url, String token, ObjectMapper mapper, HttpClient client) {
+        baseUrlSupplier = () -> url;
+        tokenSupplier = () -> token;
+        objectMapper = mapper;
+        httpClient = client;
+    }
+
+    public String scopeFingerprint() {
+        String url = baseUrlSupplier.get();
+        String token = tokenSupplier.get();
+        if (url == null || url.isBlank() || token == null || token.isBlank()) return null;
+        try {
+            byte[] bytes = (stripTrailingSlash(url.trim()) + "\n" + token).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+    }
+
     @Override
     public String create(CreateSpec spec, String clientToken) {
         return create(spec, clientToken, true);
@@ -135,7 +159,10 @@ public class AutodlDeploymentProvider implements EciProvider {
      */
     private String findDeploymentUuidByName(String name) {
         JsonNode deployment = findDeployment(
-                item -> name.equals(item.path("name").asText("")),
+                item -> {
+                    if (item.path("name").asText("").isBlank()) throw uncertain("AutoDL 部署列表缺少名称");
+                    return name.equals(item.path("name").asText(""));
+                },
                 "AutoDL 对账部署列表");
         return deployment == null ? null : deployment.path("uuid").asText("");
     }

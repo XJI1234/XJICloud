@@ -25,7 +25,11 @@ public class JobProgressSseService {
 
     public SseEmitter subscribe(UUID jobId) {
         SseEmitter emitter = new SseEmitter(0L);
-        emitters.computeIfAbsent(jobId, ignored -> new CopyOnWriteArrayList<>()).add(emitter);
+        emitters.compute(jobId, (id, current) -> {
+            var subscribers = current == null ? new CopyOnWriteArrayList<SseEmitter>() : current;
+            subscribers.add(emitter);
+            return subscribers;
+        });
         emitter.onCompletion(() -> removeEmitter(jobId, emitter));
         emitter.onTimeout(() -> removeEmitter(jobId, emitter));
         emitter.onError(ex -> removeEmitter(jobId, emitter));
@@ -74,21 +78,18 @@ public class JobProgressSseService {
                 emitter.send(SseEmitter.event()
                         .name("progress")
                         .data(toJson(payload)));
-            } catch (IOException ex) {
+            } catch (IOException | IllegalStateException ex) {
                 removeEmitter(jobId, emitter);
             }
         }
     }
 
     private void removeEmitter(UUID jobId, SseEmitter emitter) {
-        CopyOnWriteArrayList<SseEmitter> jobEmitters = emitters.get(jobId);
-        if (jobEmitters != null) {
-            jobEmitters.remove(emitter);
-            if (jobEmitters.isEmpty()) {
-                emitters.remove(jobId);
-            }
-        }
-        emitter.complete();
+        // The servlet container owns completion after a disconnect or async error.
+        emitters.computeIfPresent(jobId, (id, current) -> {
+            current.remove(emitter);
+            return current.isEmpty() ? null : current;
+        });
     }
 
     private String toJson(Object payload) {

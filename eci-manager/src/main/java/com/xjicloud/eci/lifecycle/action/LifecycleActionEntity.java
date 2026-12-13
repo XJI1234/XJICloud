@@ -51,6 +51,15 @@ public class LifecycleActionEntity {
     /** Durable evidence that a Create request may have reached the provider. */
     private Instant createCallStartedAt;
 
+    @Column(length = 64)
+    private String createScope;
+    private Instant firstAbsentAt;
+
+    public String getCreateScope() { return createScope; }
+    public void setCreateScope(String scope) { createScope = scope; }
+    public Instant getFirstAbsentAt() { return firstAbsentAt; }
+    public void setFirstAbsentAt(Instant value) { firstAbsentAt = value; }
+
     @Column(length = 1000)
     private String lastError;
 
