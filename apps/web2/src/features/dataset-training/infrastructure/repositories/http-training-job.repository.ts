@@ -21,11 +21,10 @@ export function createHttpTrainingJobRepository(http: HttpClient): TrainingJobRe
       try { return ok(mapDatasetRow(await http.request<DatasetRowDto>(`/api/v1/datasets/${datasetId}/complete`, { method: 'POST' }))) }
       catch (error) { return err(mapHttpError(error)) }
     },
-    async startTraining(datasetId, provider) {
+    async startTraining(datasetId) {
       try {
         return ok(mapJobFromDto(await http.request<JobResponseDto>(`/api/v1/datasets/${datasetId}/training`, {
           method: 'POST',
-          body: JSON.stringify({ provider }),
         })))
       } catch (error) { return err(mapHttpError(error)) }
     },

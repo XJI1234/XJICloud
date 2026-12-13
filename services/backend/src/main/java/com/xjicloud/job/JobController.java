@@ -5,7 +5,6 @@ import com.xjicloud.common.ApiResponse;
 import com.xjicloud.job.dto.CreateDatasetRequest;
 import com.xjicloud.job.dto.CreateDatasetResponse;
 import com.xjicloud.job.dto.JobResponse;
-import com.xjicloud.job.dto.StartTrainingRequest;
 import com.xjicloud.sse.JobProgressSseService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -63,12 +62,9 @@ public class JobController {
     @PostMapping("/datasets/{datasetId}/training")
     public ApiResponse<JobResponse> startTraining(
             @AuthenticationPrincipal UserAccount user,
-            @PathVariable UUID datasetId,
-            @RequestBody(required = false) StartTrainingRequest request
+            @PathVariable UUID datasetId
     ) {
-        String provider = request == null ? null : request.provider();
-        return ApiResponse.ok(datasetService.start(user, datasetId,
-                provider == null || provider.isBlank() ? null : TrainingProvider.parse(provider)));
+        return ApiResponse.ok(datasetService.start(user, datasetId));
     }
 
     @GetMapping("/jobs/{jobId}")

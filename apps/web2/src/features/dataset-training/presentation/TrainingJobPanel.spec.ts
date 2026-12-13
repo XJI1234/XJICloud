@@ -318,12 +318,6 @@ async function mountTrainingPanel(options: {
 }
 
 // The cloud selector shares the row with the start action.
-function providerSelect(root: HTMLElement): HTMLSelectElement {
-  const selects = root.querySelectorAll<HTMLSelectElement>('select')
-  expect(selects).toHaveLength(1)
-  return selects[0]
-}
-
 function startTrainingButton(root: HTMLElement): HTMLButtonElement {
   const label = String(i18n.global.t('dataset.startTraining'))
   const buttons = [...root.querySelectorAll('button')].filter(button => button.textContent?.trim() === label)
@@ -335,53 +329,33 @@ function terminalJob(): TrainingJob {
   return { ...job('job-1', 'project-1'), status: 'FAILED', progress: 0, stage: 'failed' }
 }
 
-describe('TrainingJobPanel cloud provider selection', () => {
-  it('offers Aliyun and AutoDL on the start action, defaulting to Aliyun', async () => {
+describe('TrainingJobPanel server provider selection', () => {
+  it('does not offer a cloud provider selector', async () => {
     const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
     const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
 
     try {
-      const select = providerSelect(root)
-      expect(select.value).toBe('ALIYUN')
-      expect(select.getAttribute('aria-label')).toBe('云服务')
-      expect([...select.options].map(option => option.textContent?.trim())).toEqual(['阿里云', 'AutoDL'])
+      expect(root.querySelector('select')).toBeNull()
     } finally {
       app.unmount()
       root.remove()
     }
   })
 
-  it('submits the default Aliyun provider from the start action', async () => {
+  it('starts without supplying a provider', async () => {
     const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
     const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
 
     try {
       startTrainingButton(root).click()
-      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledWith('dataset-1', 'ALIYUN'))
+      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledWith('dataset-1'))
     } finally {
       app.unmount()
       root.remove()
     }
   })
 
-  it('submits AutoDL when the user selects it for this execution', async () => {
-    const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
-    const { app, root } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
-
-    try {
-      const select = providerSelect(root)
-      select.value = 'AUTODL'
-      select.dispatchEvent(new Event('change'))
-      await nextTick()
-      startTrainingButton(root).click()
-      await vi.waitFor(() => expect(startTraining).toHaveBeenCalledWith('dataset-1', 'AUTODL'))
-    } finally {
-      app.unmount()
-      root.remove()
-    }
-  })
-
-  it('starts every retry from Aliyun instead of silently reusing the previous choice', async () => {
+  it('lets the server select a provider on every retry', async () => {
     const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(terminalJob()))
     const { app, root } = await mountTrainingPanel({
       rows: [{ ...untrainedDataset(), job: terminalJob() }],
@@ -389,20 +363,14 @@ describe('TrainingJobPanel cloud provider selection', () => {
     })
 
     try {
-      let select = providerSelect(root)
-      select.value = 'AUTODL'
-      select.dispatchEvent(new Event('change'))
-      await nextTick()
       startTrainingButton(root).click()
       await vi.waitFor(() => expect(startTraining).toHaveBeenCalledTimes(1))
       await flushPromises()
-      expect(startTraining).toHaveBeenNthCalledWith(1, 'dataset-1', 'AUTODL')
+      expect(startTraining).toHaveBeenNthCalledWith(1, 'dataset-1')
 
-      select = providerSelect(root)
-      expect(select.value).toBe('ALIYUN')
       startTrainingButton(root).click()
       await vi.waitFor(() => expect(startTraining).toHaveBeenCalledTimes(2))
-      expect(startTraining).toHaveBeenNthCalledWith(2, 'dataset-1', 'ALIYUN')
+      expect(startTraining).toHaveBeenNthCalledWith(2, 'dataset-1')
     } finally {
       app.unmount()
       root.remove()
@@ -415,10 +383,6 @@ describe('TrainingJobPanel cloud provider selection', () => {
     const { app, root, listDatasets } = await mountTrainingPanel({ rows: [untrainedDataset()], startTraining })
 
     try {
-      const select = providerSelect(root)
-      select.value = 'AUTODL'
-      select.dispatchEvent(new Event('change'))
-      await nextTick()
       startTrainingButton(root).click()
       await vi.waitFor(() => expect(root.textContent).toContain('AutoDL 私有云不可用：未配置访问凭据'))
       expect(root.textContent).not.toContain(String(i18n.global.t('training.status.queued')))
@@ -466,7 +430,7 @@ describe('TrainingJobPanel cloud provider selection', () => {
     }
   })
 
-  it('returns to the default cloud choice when the panel changes project', async () => {
+  it('keeps provider selection on the server when the panel changes project', async () => {
     const projectId = ref<string | null>('project-1')
     const startTraining = vi.fn<NonNullable<TrainingJobRepository['startTraining']>>(async () => ok(job('job-1', 'project-1')))
     const listDatasets = vi.fn(async () => ok([untrainedDataset()]))
@@ -490,16 +454,12 @@ describe('TrainingJobPanel cloud provider selection', () => {
 
     try {
       await flushPromises()
-      const select = providerSelect(root)
-      select.value = 'AUTODL'
-      select.dispatchEvent(new Event('change'))
-      await nextTick()
-      expect(providerSelect(root).value).toBe('AUTODL')
+      expect(root.querySelector('select')).toBeNull()
 
       projectId.value = 'project-2'
       await nextTick()
       await flushPromises()
-      expect(providerSelect(root).value).toBe('ALIYUN')
+      expect(root.querySelector('select')).toBeNull()
     } finally {
       app.unmount()
       root.remove()
@@ -520,12 +480,7 @@ describe('TrainingJobPanel cloud provider selection', () => {
     })
 
     try {
-      // Only datasets that can be (re)started show the cloud choice; the running one shows no submit controls.
-      const selects = root.querySelectorAll('select')
-      expect(selects).toHaveLength(2)
-      for (const select of selects) {
-        expect([...select.options].map(option => option.value)).toEqual(['ALIYUN', 'AUTODL'])
-      }
+      expect(root.querySelectorAll('select')).toHaveLength(0)
       expect(root.querySelectorAll('input')).toHaveLength(0)
       expect(root.textContent).not.toMatch(/镜像|GPU|CPU|内存|规格/)
       expect(root.textContent).toContain(String(i18n.global.t('training.status.completed')))

@@ -187,14 +187,27 @@ public class LifecycleActionService {
     /** Persist the ambiguity marker before invoking the external Create API when the lease is valid. */
     @Transactional
     public boolean markCreateCallStarted(UUID actionId, UUID leaseToken) {
-        LifecycleActionEntity action = repository.findForUpdateById(actionId).orElse(null);
-        if (!hasLease(action, leaseToken)) {
+        return markCreateCallStarted(actionId, leaseToken, null);
+    }
+
+    @Transactional
+    public boolean markCreateCallStarted(UUID actionId, UUID leaseToken, String scope) {
+        LockedCreate locked = lockCreateInstanceAndAction(actionId);
+        LifecycleActionEntity action = locked == null ? null : locked.action();
+        EciInstanceEntity instance = locked == null ? null : locked.instance();
+        if (instance == null || !hasLease(action, leaseToken)) return false;
+        if (action.getCreateCallStartedAt() != null) {
+            // ECI reconciles with its original idempotency token. AutoDL uses list-only reconciliation.
+            return instance.getStatus() != InstanceStatus.TERMINATED
+                    && !"AUTODL".equalsIgnoreCase(instance.getProvider());
+        }
+        if (instance.getStatus() == InstanceStatus.STOPPING || instance.getStatus() == InstanceStatus.TERMINATED) {
+            cancelCreateAction(action, clock.instant());
+            repository.save(action);
             return false;
         }
-        if (action.getCreateCallStartedAt() != null) {
-            return true;
-        }
         Instant now = clock.instant();
+        action.setCreateScope(scope);
         action.setCreateCallStartedAt(now);
         action.setUpdatedAt(now);
         repository.save(action);
@@ -251,14 +264,61 @@ public class LifecycleActionService {
         }
     }
 
+    // A timeout alone is never proof of absence. Only successful, complete scans reach this method.
+    @Transactional
+    public void recordAutodlAbsence(UUID actionId, UUID leaseToken, String scope) {
+        LockedCreate locked = lockCreateInstanceAndAction(actionId);
+        if (locked == null || !hasLease(locked.action(), leaseToken)) return;
+        var instance = locked.instance();
+        var action = locked.action();
+        Instant now = clock.instant();
+        Instant started = action.getCreateCallStartedAt() == null ? action.getCreatedAt() : action.getCreateCallStartedAt();
+        if (!"AUTODL".equalsIgnoreCase(instance.getProvider()) || hasText(instance.getCloudInstanceId())
+                || action.getPhase() != LifecycleActionPhase.CREATE_REQUEST) return;
+        if ((instance.getStatus() != InstanceStatus.STOPPING && instance.getStatus() != InstanceStatus.FAILED)
+                || started == null || now.isBefore(started.plusSeconds(120))) {
+            retryCreate(actionId, leaseToken, "创建结果尚未确认，仅查询云端部署；请检查私有云部署列表");
+            return;
+        }
+        // Upgrade only individually verified historical tasks with no persisted creation scope.
+        if (action.getCreateScope() == null && instance.getTaskId() != null && scope != null
+                && (instance.getTaskId() + ":" + scope).equals(System.getenv("XJI_VERIFIED_AUTODL_TASK"))) {
+            action.setCreateScope(scope);
+        }
+        if (scope == null || !scope.equals(action.getCreateScope())) {
+            retryCreate(actionId, leaseToken, "AutoDL 创建凭据未核实");
+            return;
+        }
+        if (action.getFirstAbsentAt() != null && !now.isBefore(action.getFirstAbsentAt().plusSeconds(30))) {
+            instance.recordCloudObservation("Deleted", "AutoDL 已连续两次确认部署不存在");
+            cancelCreateAction(action, now);
+            action.setLastError(null);
+            repository.save(action);
+            requestDelete(instance.getId(), now);
+            return;
+        }
+        if (action.getFirstAbsentAt() == null) action.setFirstAbsentAt(now);
+        action.setNextAttemptAt(action.getFirstAbsentAt().plusSeconds(30));
+        action.setStatus(LifecycleActionStatus.WAITING);
+        action.setLeaseToken(null);
+        action.setLeaseUntil(null);
+        action.setUpdatedAt(now);
+        instance.recordCloudObservation(instance.getCloudStatus(), "AutoDL 未找到部署，等待复核");
+        repository.save(action);
+    }
+
     @Transactional
     public void retryCreate(UUID actionId, UUID leaseToken, String error) {
-        LifecycleActionEntity action = repository.findForUpdateById(actionId).orElse(null);
-        if (!hasLease(action, leaseToken)) {
+        LockedCreate locked = lockCreateInstanceAndAction(actionId);
+        LifecycleActionEntity action = locked == null ? null : locked.action();
+        EciInstanceEntity instance = locked == null ? null : locked.instance();
+        if (instance == null || !hasLease(action, leaseToken)) {
             return;
         }
         Instant now = clock.instant();
+        action.setFirstAbsentAt(null);
         int attempts = action.getAttemptCount() + 1;
+        String previousError = action.getLastError();
         action.setStatus(LifecycleActionStatus.WAITING);
         action.setAttemptCount(attempts);
         action.setNextAttemptAt(LifecycleActionBackoff.nextAttemptAt(now, attempts,
@@ -268,6 +328,17 @@ public class LifecycleActionService {
         action.setLeaseToken(null);
         action.setLeaseUntil(null);
         action.setUpdatedAt(now);
+        boolean missingImage = (error != null && error.contains("私有镜像不存在"))
+                || (previousError != null && previousError.contains("私有镜像不存在"));
+        String visible = "AutoDL 创建凭据未核实".equals(error) ? "请核实原 AutoDL 账户及凭据，暂无法确认清理"
+                : missingImage ? "AutoDL 私有镜像不存在，请检查镜像 UUID 和所属账户"
+                : error != null && error.contains("鉴权失败") ? "云服务鉴权失败，请检查凭据及权限"
+                : error != null && error.contains("仅查询云端部署")
+                        ? "云端创建结果未确认，请检查部署列表后处理"
+                        : "云服务请求未完成，系统正在重试；请检查服务状态及管理器日志";
+        instance.recordCloudObservation(instance.getCloudStatus(), visible);
+        instance.setUpdatedAt(now);
+        instanceRepository.save(instance);
         repository.save(action);
     }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { ApiError } from '@/stores/auth'
 import { cancelJob, fetchJobs, retryJob, type JobResponse } from '@/api/adminClient'
 
@@ -33,7 +33,14 @@ async function cancel(jobId: string) {
   }
 }
 
-onMounted(load)
+let timer: ReturnType<typeof setInterval>
+onMounted(() => {
+  void load()
+  timer = setInterval(() => {
+    if (!document.hidden && jobs.value.some(j => j.cleanupPending || j.cancellationPending || ['RUNNING', 'QUEUED'].includes(j.status))) void load()
+  }, 10000)
+})
+onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
@@ -68,7 +75,7 @@ onMounted(load)
             <div v-if="job.computeStatusReason && job.computeStatusReason !== job.errorMessage">云状态说明：{{ job.computeStatusReason }}</div>
             <div v-if="job.cancellationPending">取消待确认</div>
             <div v-if="job.cleanupPending">资源清理待确认，暂不可重试</div>
-            <div v-else-if="job.computeStatus">资源清理已确认或无需清理</div>
+            <div v-else-if="job.computeStatus && ['FAILED', 'COMPLETED', 'CANCELLED'].includes(job.status)">资源清理已确认或无需清理</div>
           </td>
           <td>{{ new Date(job.createdAt).toLocaleString('zh-CN') }}</td>
           <td class="admin-actions">

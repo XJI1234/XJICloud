@@ -22,6 +22,47 @@ import com.xjicloud.config.SystemConfig;
 
 class TrainingSettingsServiceTest {
     @Test
+    void legacyAutodlSettingsWithoutStepsDefaultButExplicitZeroIsPreserved() throws Exception {
+        SystemConfigRepository repository = mock(SystemConfigRepository.class);
+        ObjectMapper mapper = new ObjectMapper();
+        var service = new TrainingSettingsService(repository, TrainingCloudDefaultsFixtures.defaults(),
+                new EciManagerProperties("", "", null, null, "registry.example/worker:test"), mapper);
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(service.get());
+        var autodl = (com.fasterxml.jackson.databind.node.ObjectNode) json.path("autodl");
+        autodl.remove("maxSteps");
+        SystemConfig row = new SystemConfig();
+        row.setConfigValue(mapper.writeValueAsString(json));
+        when(repository.findById(TrainingSettingsService.KEY)).thenReturn(Optional.of(row));
+
+        assertThat(service.get().autodl().maxSteps()).isEqualTo(15000);
+        autodl.put("maxSteps", 0);
+        row.setConfigValue(mapper.writeValueAsString(json));
+        assertThat(service.get().autodl().maxSteps()).isZero();
+        assertThatThrownBy(() -> service.validateProvider(service.get(), TrainingProvider.AUTODL))
+                .isInstanceOf(BusinessException.class);
+    }
+    @Test
+    void autodlCudaRangeUsesInclusiveVersionCodeBoundaries() {
+        var service = new TrainingSettingsService(mock(SystemConfigRepository.class),
+                TrainingCloudDefaultsFixtures.defaults(),
+                new EciManagerProperties("", "", null, null, "registry.example/worker:test"), new ObjectMapper());
+        var original = service.get();
+        var d = original.autodl();
+        for (int version : new int[]{110, 111, 1000, 1001}) {
+            var candidate = new TrainingSettingsService.Autodl(d.imageUuid(), d.gpuNameSet(), version,
+                    d.gpuCount(), d.cpuNumFrom(), d.cpuNumTo(), d.memorySizeFromGib(), d.memorySizeToGib(),
+                    d.priceFromMilli(), d.priceToMilli(), d.deploymentType(), d.reuseContainer(), d.maxRuntimeSeconds(), d.maxSteps());
+            var settings = new TrainingSettingsService.Settings(original.maxSteps(), original.aliyunEnabled(),
+                    original.autodlEnabled(), original.defaultProvider(), original.aliyun(), candidate);
+            if (version == 110 || version == 1001) {
+                assertThatThrownBy(() -> service.validateProvider(settings, TrainingProvider.AUTODL))
+                        .isInstanceOf(BusinessException.class).hasMessageContaining("CUDA");
+            } else {
+                service.validateProvider(settings, TrainingProvider.AUTODL);
+            }
+        }
+    }
+    @Test
     void savesAtomicallyAndRejectsStaleRevisions() {
         SystemConfigRepository repository = mock(SystemConfigRepository.class);
         when(repository.findById(TrainingSettingsService.KEY)).thenReturn(Optional.empty());

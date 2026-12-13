@@ -14,6 +14,7 @@ const navItems = [
   { label: '算力容器', name: 'workers' },
   { label: '训练任务', name: 'jobs' },
   { label: '训练配置', name: 'training-settings' },
+  { label: '备份/恢复', name: 'config-backup' },
 ]
 
 const activeName = computed(() => route.name)

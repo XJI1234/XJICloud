@@ -6,6 +6,7 @@ import com.xjicloud.eci.config.EciProperties;
 import com.xjicloud.eci.instance.EciInstanceEntity;
 import com.xjicloud.eci.instance.EciInstanceRepository;
 import com.xjicloud.eci.provider.AutodlDeploymentSpec;
+import com.xjicloud.eci.provider.AutodlDeploymentProvider;
 import com.xjicloud.eci.provider.CloudInstanceView;
 import com.xjicloud.eci.provider.CloudOperationException;
 import com.xjicloud.eci.provider.CloudProviders;
@@ -126,6 +127,12 @@ public class LifecycleActionProcessor {
                 ? instance.getCreateTimeoutSec()
                 : properties.getCreateTimeoutSec();
         if (isCreateTimedOut(action, createTimeoutSec)) {
+            if (CloudProviders.AUTODL.equalsIgnoreCase(instance.getProvider())
+                    && action.getPhase() == LifecycleActionPhase.CREATE_REQUEST
+                    && action.getCreateCallStartedAt() == null && action.getAttemptCount() == 0) {
+                actionService.failCreate(action.getId(), leaseToken, "创建超时，尚未提交 AutoDL 部署");
+                return;
+            }
             actionService.timeoutCreateBusiness(action.getId(), leaseToken, createTimeoutSec);
             if (hasText(instance.getCloudInstanceId())) {
                 actionService.finishCreateAndRequestDelete(action.getId(), leaseToken);
@@ -147,7 +154,9 @@ public class LifecycleActionProcessor {
         boolean priorCreateMayHaveSucceeded = action.getCreateCallStartedAt() != null || action.getAttemptCount() > 0;
         if (instance.getStatus() == com.xjicloud.eci.instance.InstanceStatus.STOPPING
                 || instance.getStatus() == com.xjicloud.eci.instance.InstanceStatus.TERMINATED) {
-            if (action.getCreateCallStartedAt() == null) {
+            if (action.getCreateCallStartedAt() == null
+                    && (action.getAttemptCount() == 0
+                    || !(providerFor(instance) instanceof AutodlDeploymentProvider))) {
                 actionService.cancelCreateBeforeProviderCall(action.getId(), leaseToken);
                 return;
             }
@@ -164,10 +173,33 @@ public class LifecycleActionProcessor {
             return;
         }
         try {
-            if (!actionService.markCreateCallStarted(action.getId(), leaseToken)) {
+            if (priorCreateMayHaveSucceeded
+                    && providerFor(instance) instanceof AutodlDeploymentProvider autodl) {
+                var pinned = autodl.snapshot();
+                String scope = pinned.scopeFingerprint();
+                if (action.getCreateScope() != null && !action.getCreateScope().equals(scope)) {
+                    actionService.retryCreate(action.getId(), leaseToken, "AutoDL 创建凭据未核实");
+                    return;
+                }
+                String cloudId = pinned.reconcileCreate(spec, action.getClientToken());
+                if (cloudId == null) {
+                    actionService.recordAutodlAbsence(action.getId(), leaseToken, scope);
+                } else {
+                    actionService.acceptCreate(action.getId(), leaseToken, cloudId);
+                }
                 return;
             }
-            String cloudId = providerFor(instance).create(spec, action.getClientToken());
+            EciProvider target = providerFor(instance);
+            var pinned = target instanceof AutodlDeploymentProvider autodl ? autodl.snapshot() : null;
+            boolean started = pinned == null
+                    ? actionService.markCreateCallStarted(action.getId(), leaseToken)
+                    : actionService.markCreateCallStarted(action.getId(), leaseToken, pinned.scopeFingerprint());
+            if (!started) {
+                return;
+            }
+            String cloudId = pinned != null
+                    ? pinned.createFirstAttempt(spec, action.getClientToken())
+                    : target.create(spec, action.getClientToken());
             actionService.acceptCreate(action.getId(), leaseToken, cloudId);
         } catch (CloudOperationException exception) {
             if (exception.kind() == CloudOperationKind.REJECTED && !priorCreateMayHaveSucceeded) {

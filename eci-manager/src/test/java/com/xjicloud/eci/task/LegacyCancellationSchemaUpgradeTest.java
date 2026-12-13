@@ -34,6 +34,9 @@ class LegacyCancellationSchemaUpgradeTest {
             JdbcTemplate jdbc = context.getBean(JdbcTemplate.class);
 
             EciTaskEntity historical = tasks.findById(taskId).orElseThrow();
+            assertThat(tasks.findByStatusIn(java.util.EnumSet.of(TaskStatus.STARTING, TaskStatus.RUNNING))).isEmpty();
+            assertThat(tasks.findByStatusIn(java.util.EnumSet.of(TaskStatus.SUCCEEDED, TaskStatus.RUNNING)))
+                    .extracting(EciTaskEntity::getId).containsExactly(taskId);
             assertThat(historical.getStatus()).isEqualTo(TaskStatus.SUCCEEDED);
             assertThat(historical.getName()).isEqualTo("legacy-history");
             assertThat(jdbc.queryForObject(
