@@ -29,7 +29,9 @@ public class EciTaskEntity {
     @Column(length = 128)
     private String name;
 
+    // Keep H2 status comparisons textual after upgrades from a native enum.
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
     @Column(nullable = false, length = 32)
     private TaskStatus status;
 
